@@ -5,7 +5,7 @@ body {
   --purple: #6953ed;
   --muted: #81879b;
   --line: #e8eaf2;
-  --side: 220px;
+  --side: 244px;
   margin: 0;
   color: #20243a;
   background: #f6f7fc;
@@ -868,7 +868,7 @@ dialog p {
 }
 @media (max-width: 1250px) {
   body {
-    --side: 195px;
+    --side: 224px;
   }
   main {
     padding: 22px 20px;
@@ -1559,64 +1559,64 @@ dialog .close:focus:not(:focus-visible) {
 }
 /* Conversation workspace */
 body.conversation {
-  --side: 244px;
   background: #fff;
-  --chatBlue: #4469ec;
+  --chatBlue: #6352df;
 }
-.conversation aside {
-  background: #f7f9ff;
+body aside {
+  background: #f8f8fd;
   border-right: 1px solid #ebedf5;
   color: #414960;
   padding: 0 14px;
 }
-.conversation .brand {
+body .brand {
   font-size: 26px;
-  color: #365ee4;
+  color: #5140c8;
   padding: 18px 10px 21px;
 }
-.conversation .brand svg {
+body .brand svg {
   width: 35px;
   height: 35px;
 }
-.conversation .brand path {
-  fill: #4769eb;
+body .brand path {
+  fill: #6552dc;
 }
-.conversation nav {
+body nav {
   gap: 3px;
   flex: none;
 }
-.conversation nav button {
+body nav button {
   height: 37px;
   padding: 0 11px;
   gap: 10px;
 }
-.conversation nav svg {
+body nav svg {
   width: 17px;
 }
-.conversation nav button.active,
+body nav button.active,
 .conversation .selected {
-  background: #e5edff;
-  color: #3259cf;
+  background: #eae8ff;
+  color: #503bc6;
   box-shadow: none;
 }
-.conversation nav button:not(.active):hover,
+body nav button:not(.active):hover,
 .thread:hover,
 .searchThreads:hover {
   background: #e9eef9;
   color: #24293e;
 }
-.conversation nav .moduleTag {
+body nav .moduleTag {
   background: #e9eefa;
   color: #7282a2;
 }
-.conversation nav .business {
+body nav .business {
   color: #198477;
   background: #ddf6f1;
 }
-.conversation .sky {
+body .sky {
   display: none;
 }
-.conversation footer {
+body footer {
+  margin-top: auto;
   border-top: 1px solid #e6e9f4;
   padding: 16px 10px;
 }
@@ -1635,8 +1635,8 @@ body.conversation {
   padding: 16px 0 8px;
 }
 #threads .fresh {
-  background: #e3edff;
-  color: #315ee8;
+  background: #6352df;
+  color: white;
   font-weight: 500;
   padding: 0 14px;
   border-radius: 12px;
@@ -1645,7 +1645,8 @@ body.conversation {
   justify-content: flex-start;
 }
 #threads .fresh:hover {
-  background: #d7e6ff;
+  background: #5040ca;
+  color: white;
 }
 .searchThreads {
   width: 37px;
@@ -1886,7 +1887,7 @@ body.conversation {
 }
 @media (max-width: 1160px) {
   body.conversation {
-    --side: 210px;
+    --side: 224px;
   }
   .threadHead {
     padding: 12px 16px;
@@ -2517,5 +2518,258 @@ dialog #applyThread.danger {
   }
   .releaseActions button {
     padding: 0 9px;
+  }
+}
+
+/* Shared navigation, workspace and new conversation */
+body {
+  --purple: #614fdb;
+  --muted: #6a728a;
+  --line: #e6e8f2;
+  --ink: #1c2239;
+  background: #f7f8fc;
+}
+body nav .moduleTag {
+  color: #68728d;
+  background: #eaeef7;
+}
+body nav .active .moduleTag {
+  color: #5341bf;
+  background: #fff9;
+}
+body nav button.active {
+  font-weight: 600;
+}
+body nav button {
+  height: 39px;
+}
+body nav svg {
+  width: 18px;
+  height: 18px;
+}
+body nav .business {
+  background: #dcf6ee;
+  color: #147364;
+}
+body footer {
+  color: #68728d;
+}
+body .brand {
+  padding: 19px 10px 24px;
+}
+header #health:not(.offline) {
+  color: #267362;
+  background: #eef9f5;
+  border-radius: 20px;
+  padding: 5px 11px;
+}
+header button:not(.me):not(#bell) {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex: none;
+}
+header button:not(.me):not(#bell):hover {
+  background: #f1efff;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #998bee;
+  outline-offset: 2px;
+}
+.heading h1 {
+  font-size: 23px;
+  letter-spacing: 0;
+}
+.records,
+.businessPage {
+  border-radius: 18px;
+  box-shadow: 0 5px 20px #29296805;
+}
+.records .row {
+  padding: 20px 2px;
+}
+.records .row p {
+  color: #677088;
+}
+.records .row strong {
+  font-weight: 600;
+  font-size: 15px;
+}
+.records button.row:hover {
+  background: #f9f9ff;
+}
+.records .row button:disabled {
+  opacity: 1;
+}
+.conversation .startChat {
+  overflow: auto;
+  justify-content: safe center;
+  padding: 22px 5% min(10vh, 108px);
+}
+.welcome {
+  width: 100%;
+  max-width: 760px;
+  flex: none;
+  position: relative;
+  padding: 44px 40px 77px;
+  border-radius: 26px 26px 0 0;
+  background:
+    linear-gradient(90deg, #1a1d55b0 0%, #24215755 44%, transparent 72%),
+    url(/night.svg) center 57.5% / cover;
+  color: white;
+}
+.conversation .welcome h3 {
+  color: white;
+  font-weight: 650;
+  font-size: 30px;
+  letter-spacing: 0.4px;
+  margin-bottom: 5px;
+}
+.welcome p {
+  font-size: 16px;
+  color: #f1efff;
+}
+.conversation .composer {
+  box-shadow:
+    0 6px 22px #2e28620a,
+    0 1px 4px #2e286209;
+  background: white;
+  border: 1px solid #dddfee;
+  border-radius: 21px;
+}
+.conversation .startChat .composer {
+  margin-top: -31px;
+  box-shadow:
+    0 12px 30px #36327412,
+    0 3px 7px #41388008;
+  border-color: #e1e1f2;
+}
+.conversation .composer:focus-within {
+  background: white;
+  border-color: #9d90ec;
+  box-shadow:
+    0 0 0 3px #6354df11,
+    0 12px 30px #36327410;
+}
+.conversation .send:disabled {
+  background: #b6adef;
+  opacity: 1;
+}
+.conversation .mine .bubble {
+  background: #f1efff;
+}
+.starters {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: none;
+  margin: 20px 0 4px;
+  flex-wrap: wrap;
+}
+.starters button {
+  background: #f7f7fc;
+  color: #555c75;
+  padding: 8px 14px;
+  border-radius: 16px;
+  gap: 7px;
+  font-size: 13px;
+}
+.starters svg {
+  width: 16px;
+  height: 16px;
+  color: #725ddc;
+}
+.starters button:nth-child(2) svg {
+  color: #258981;
+}
+.starters button:last-child svg {
+  color: #b36b27;
+}
+.starters button:hover {
+  background: #efecff;
+  color: var(--purple);
+}
+@media (max-width: 620px) {
+  .conversation .startChat {
+    padding: 12px 4% 7vh;
+  }
+  .welcome {
+    padding: 30px 19px 62px;
+    background-position:
+      center,
+      25% 58%;
+    background-size:
+      cover,
+      130% auto;
+    border-radius: 20px 20px 0 0;
+  }
+  .conversation .welcome h3 {
+    font-size: 23px;
+  }
+  .welcome p {
+    font-size: 13px;
+  }
+  .starters {
+    gap: 5px;
+    margin-top: 15px;
+  }
+  .starters button {
+    font-size: 12px;
+    gap: 4px;
+    padding: 8px;
+  }
+  .records .row {
+    padding: 16px 0;
+  }
+}
+@media (max-height: 700px) {
+  body nav button {
+    height: 35px;
+  }
+  .conversation .startChat {
+    padding-bottom: 3vh;
+  }
+  .welcome {
+    padding-top: 39px;
+    padding-bottom: 75px;
+  }
+}
+.blankState {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: clamp(44px, 10vh, 100px) 12px;
+  text-align: center;
+}
+.blankState svg {
+  color: var(--purple);
+  width: 54px;
+  height: 54px;
+  background: #f2efff;
+  padding: 14px;
+  border-radius: 17px;
+  margin-bottom: 8px;
+}
+.blankState strong {
+  font-size: 17px;
+  color: var(--ink);
+}
+@media (max-width: 520px) {
+  header {
+    gap: 9px;
+  }
+  header #menu {
+    margin: 0;
+  }
+  header #health:not(.offline) {
+    font-size: 0;
+    padding: 0;
+    gap: 0;
+    background: none;
+  }
+  header #health.offline {
+    white-space: nowrap;
   }
 }

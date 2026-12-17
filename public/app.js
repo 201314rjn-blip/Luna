@@ -495,7 +495,8 @@ function activeSpeaker(t) {
 function chat(t) {
   const header = threadHeader(t);
   if (!t)
-    return `<article class="card chat">${header}<div class="startChat"><h3>${robot(0, 64)}你好，我是 Luna</h3><p>今天有什么可以帮你的？</p>${composer()}${ongoing()}</div></article>`;
+    return `<article class="card chat">${header}<div class="startChat"><div class="welcome"><h3>你好，我是 Luna</h3><p>今天想和团队一起做点什么？</p></div>${composer()}
+<div class="starters"><button data-insert="管理后台">${icon("panels-top-left")}管理后台</button><button data-insert="数据看板">${icon("chart-no-axes-combined")}数据看板</button><button data-insert="产品主页">${icon("layout-template")}产品主页</button></div>${ongoing()}</div></article>`;
   const messages = t.chat
     .map(
       (
@@ -532,12 +533,21 @@ document.addEventListener("click", async (e) => {
 
   if (button.dataset.insert) {
     const field = $(".composer textarea");
-    const text = {
+    const template = {
+      管理后台:
+        "帮我做一个客户管理后台，支持搜索客户、编辑资料和记录跟进情况。",
+      数据看板:
+        "帮我做一个销售数据看板，展示本月销售额、订单趋势和产品排名，支持按日期筛选。",
+      产品主页:
+        "帮我设计一个产品主页，包含产品介绍、核心功能、使用示例和常见问题。",
       需求模板: "目标：\n使用场景：\n主要功能：",
       验收清单: "验收清单：\n- \n- ",
       页面修改: "修改位置：\n期望效果：\n需要保留的内容：",
       问题反馈: "遇到的问题：\n复现步骤：\n预期行为：",
     }[button.dataset.insert];
+    const text =
+      (button.closest(".starters") && field.selectionStart ? "\n" : "") +
+      template;
     if (
       field.value.length +
         text.length -
@@ -759,6 +769,19 @@ function releaseRow(t) {
   </div><div class="releaseActions">${controls}</div></div>`;
 }
 
+function emptyRecords() {
+  const copy = {
+    1: ["暂无运行日志", "团队开始处理需求后，这里会显示每一步的执行记录。"],
+    2: ["暂无消息", "任务有新进展时，你会在这里看到通知。"],
+    4: ["暂无可发布的网页", "开发完成后，请先在 BETA 平台验收，再合并发布。"],
+    5: ["暂无需求与任务", "向 Luna 描述你的需求，随后可以在这里查看任务进度。"],
+    6: [
+      "暂无待测试的网页",
+      "技术官提交网页后，你可以在这里预览并记录测试结果。",
+    ],
+  }[page];
+  return `<div class="empty blankState">${icon(icons[page])}<strong>${copy[0]}</strong><p>${copy[1]}</p></div>`;
+}
 function records() {
   if (page === 3)
     return [
@@ -855,7 +878,7 @@ function render() {
         ? settingsPage()
         : page
           ? '<article class="card records">' +
-            (records() || '<p class="empty">暂无记录</p>') +
+            (records() || emptyRecords()) +
             "</article>"
           : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
   lucide.createIcons();

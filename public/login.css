@@ -4,7 +4,11 @@
 body {
   margin: 0;
   display: grid;
-  grid-template-columns: 53% 47%;
+  place-items: center;
+  background:
+    radial-gradient(ellipse at 12% 10%, #e2e5ff, transparent 56%),
+    radial-gradient(ellipse at 92% 95%, #e8e2ff, transparent 49%), #f4f6fc;
+  padding: clamp(16px, 4vh, 60px) 4vw;
   font:
     15px/1.6 "Microsoft YaHei UI",
     "Microsoft YaHei",
@@ -12,11 +16,32 @@ body {
   color: #21223b;
   min-height: 100dvh;
 }
+
+.loginShell {
+  display: grid;
+  grid-template-columns: 50% 50%;
+  width: min(1120px, 100%);
+  min-height: clamp(600px, 80dvh, 770px);
+  border-radius: 30px;
+  overflow: hidden;
+  background: white;
+  box-shadow:
+    0 24px 80px #3533791c,
+    0 2px 12px #36345908;
+}
+[hidden] {
+  display: none;
+}
+#reload {
+  margin: 0 0 12px;
+  color: #5343ca;
+  text-decoration: underline;
+}
 aside {
   position: relative;
   background: #252355 url(/night.svg) center center/cover;
   color: white;
-  padding: clamp(32px, 5vw, 88px);
+  padding: clamp(32px, 4vw, 60px);
   overflow: hidden;
 }
 .brand,
@@ -24,8 +49,7 @@ aside {
 .remember,
 .field,
 button,
-footer,
-.eyebrow {
+footer {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -39,22 +63,11 @@ footer,
   height: 44px;
 }
 .intro {
-  margin-top: 10vh;
+  margin-top: clamp(56px, 10vh, 98px);
   text-shadow: 0 2px 14px #17134933;
 }
-.eyebrow {
-  font: bold 12px Arial;
-  letter-spacing: 3px;
-  color: #ded9ff;
-}
-.eyebrow:before {
-  content: "";
-  width: 36px;
-  height: 2px;
-  background: #bdb4ff;
-}
 h1 {
-  font-size: clamp(32px, 3.3vw, 64px);
+  font-size: clamp(26px, 2.6vw, 40px);
   margin: 12px 0 5px;
   letter-spacing: 2px;
 }
@@ -62,7 +75,7 @@ p {
   margin: 0;
 }
 .intro p {
-  font-size: clamp(16px, 1.3vw, 22px);
+  font-size: clamp(14px, 1.2vw, 18px);
   color: #ebe9ff;
   letter-spacing: 1px;
 }
@@ -78,8 +91,8 @@ main {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 56px 9% 86px;
-  background: #fdfdff;
+  padding: 50px 12% 78px;
+  background: #fff;
 }
 form {
   width: 100%;
@@ -91,7 +104,7 @@ h2 {
   letter-spacing: 1px;
 }
 #hint {
-  color: #767c94;
+  color: #646b85;
   margin-bottom: 36px;
 }
 label {
@@ -134,7 +147,7 @@ input {
   background: transparent;
 }
 input::placeholder {
-  color: #a2a6b6;
+  color: #868da3;
   font-size: 14px;
 }
 button {
@@ -193,9 +206,9 @@ button {
 }
 footer {
   position: absolute;
-  bottom: 36px;
+  bottom: 28px;
   gap: 6px;
-  color: #9095a9;
+  color: #697189;
   font-size: 13px;
 }
 footer svg {
@@ -203,12 +216,22 @@ footer svg {
 }
 @media (max-width: 800px) {
   body {
+    padding: 0;
+    background: white;
+    display: block;
+  }
+  .loginShell {
+    min-height: 100dvh;
+    box-shadow: none;
+    border-radius: 0;
     grid-template-columns: 1fr;
-    grid-template-rows: clamp(140px, 24vh, 240px) 1fr;
+    grid-template-rows: clamp(126px, 22vh, 190px) 1fr;
   }
   aside {
-    background-position: 50% 60%;
-    padding: 24px;
+    background-position: 50% 54%;
+    padding: 24px 7%;
+    background-image:
+      linear-gradient(90deg, #17194199, transparent 76%), url(/night.svg);
   }
   .brand {
     font-size: 27px;

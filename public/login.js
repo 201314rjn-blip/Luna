@@ -49,6 +49,9 @@ $("form").onsubmit = async (e) => {
     return;
   }
   $("#submit").disabled = true;
+  const label = $("#submit span").textContent;
+  $("#submit span").textContent = setup ? "正在创建账号…" : "正在登录…";
+  $("#submit").setAttribute("aria-busy", "true");
   $("#error").textContent = "";
   try {
     const r = await fetch("/api/session", {
@@ -70,6 +73,12 @@ $("form").onsubmit = async (e) => {
   } catch {
     $("#error").textContent = "无法连接本机服务，请稍后重试";
   }
+  $("#submit span").textContent = label;
+  $("#submit").removeAttribute("aria-busy");
   $("#submit").disabled = false;
 };
-init().catch(() => ($("#error").textContent = "加载失败，请刷新页面"));
+$("#reload").onclick = () => location.reload();
+init().catch(() => {
+  $("#error").textContent = "暂时无法连接本机服务";
+  $("#reload").hidden = false;
+});
