@@ -2,3 +2,11 @@
 /.runtime/
 /node_modules/
 *.log
+
+# Local credentials and environment overrides
+.env
+.env.*
+!.env.example
+*.key
+*.pfx
+*.p12
