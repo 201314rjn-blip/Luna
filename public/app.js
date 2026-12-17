@@ -231,9 +231,18 @@ function progressBrief(t, home = false) {
  ${p.done ? "" : `<b>${esc(p.current)} · Luna ${p.owner}</b>`}</span>
  <span class="briefLink">查看步骤${icon("chevron-right")}</span></button>`;
 }
+function hasPlan(t) {
+  return (
+    !!t &&
+    t.is_task !== false &&
+    t.status !== "chat" &&
+    !t.chat.at(-1)?.chat_only
+  );
+}
 function ongoing() {
-  const active = tasks.filter((t) => t.status === "running");
-  const visible = active.length ? active : tasks.slice(0, 1);
+  const work = tasks.filter((t) => t.is_task !== false);
+  const active = work.filter((t) => t.status === "running");
+  const visible = active.length ? active : work.slice(0, 1);
   if (!visible.length) return "";
   return `<div class="lastPlans"><div>${active.length ? "正在进行" : "最近任务"}</div>${visible.map((t) => progressBrief(t, true)).join("")}</div>`;
 }
@@ -423,7 +432,7 @@ function sidebar() {
 function threadHeader(t) {
   return `<div class="threadHead"><button class="mobileNew fresh" title="开启新对话" aria-label="开启新对话">${icon("message-square-plus")}</button><strong>${esc(t?.title || "")}</strong><span class="spacer"></span>
  <button class="crew" title="查看协作团队">${roles.map((r, i) => avatar(i, 33)).join("")}<span>协作团队</span></button>
- ${t ? '<button id="toggleProgress" title="切换任务进度" aria-expanded="' + progressOpen + '">' + icon("list-checks") + "任务进度</button>" : ""}</div>`;
+ ${hasPlan(t) ? '<button id="toggleProgress" title="切换任务进度" aria-expanded="' + progressOpen + '">' + icon("list-checks") + "任务进度</button>" : ""}</div>`;
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
@@ -556,6 +565,10 @@ function speaker(agent, size = 34) {
 }
 function activeSpeaker(t) {
   if (!["running", "failed"].includes(t.status)) return "";
+  if (!hasPlan(t))
+    return t.status === "failed"
+      ? ""
+      : `<div class="message liveAgent" role="status">${speaker(0)}<div class="bubble">正在回复…</div></div>`;
   const agent = Math.min(t.at, 3);
   if (t.at === t.steps.length)
     return `<div class="message liveAgent">${speaker(3)}<div class="bubble">${t.status === "failed" ? "源码已保存，Git 提交未完成。重试时无需重新生成网页。" : "正在提交源码…"}</div></div>`;
@@ -596,7 +609,7 @@ function chat(t) {
   else bottom = composer(t);
   const inline = matchMedia("(max-width:1000px)").matches;
   return `<article class="card chat">${header}<div class="messages" role="log">${messages}${activeSpeaker(t)}
- ${t.error ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试当前步骤</button>' : ""}${inline && progressOpen ? timeline(t) : ""}</div>${progressOpen ? "" : progressBrief(t)}${bottom}</article>`;
+ ${t.error ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试</button>' : ""}${hasPlan(t) && inline && progressOpen ? timeline(t) : ""}</div>${progressOpen || !hasPlan(t) ? "" : progressBrief(t)}${bottom}</article>`;
 }
 document.addEventListener("click", async (e) => {
   const button = e.target.closest("button");
@@ -884,7 +897,7 @@ function releaseRow(t) {
   }
   return `<div id="release-${t.id}" class="row releaseRow"><div class="releaseMeta">
   <button data-task="${t.id}"><strong>#${t.id}　${esc(t.title)}</strong></button>
-  <p>${time(t.chat[0].time, true)} <span class="review ${state}">${label}</span></p>
+  <p>${time(t.chat.find((m) => !m.chat_only)?.time || t.chat[0].time, true)} <span class="review ${state}">${label}</span></p>
   ${versionInfo(t) || "<p>历史版本 · 首次登记测试时将创建分支并提交</p>"}
   ${buildSummary(t)}
   ${page === 6 ? `<p>${verified ? "运行版本已验证" : pinned ? "待重新加载验证" : "尚未指定此版本"} · ${pass ? "质量测试通过" : "请加载后按需求验收"}</p>` : ""}
@@ -897,7 +910,7 @@ function emptyRecords() {
     1: ["暂无运行日志", "团队开始处理需求后，这里会显示每一步的执行记录。"],
     2: ["暂无消息", "任务有新进展时，你会在这里看到通知。"],
     4: ["暂无可发布的网页", "开发完成后，请先在 BETA 平台验收，再合并发布。"],
-    5: ["暂无需求与任务", "向 Luna 描述你的需求，随后可以在这里查看任务进度。"],
+    5: ["暂无需求与任务", "Luna 识别到业务需求后，会在这里显示任务进度。"],
     6: [
       "暂无待测试的网页",
       "技术官提交网页后，你可以在这里预览并记录测试结果。",
@@ -934,10 +947,10 @@ function records() {
       )
       .join("");
   return tasks
-    .filter((t) => page === 5 || t.status === "done")
+    .filter((t) => t.is_task !== false && (page === 5 || t.status === "done"))
     .map((t) =>
       page === 5
-        ? `<div class="row"><button data-task="${t.id}"><div><strong>#${t.id}　${esc(t.title)}</strong><p>${time(t.chat[0].time, true)} · ${statusText[t.status]} · ${progressOf(t).headline}</p>${versionInfo(t)}</div></button><span class="spacer"></span><button data-task="${t.id}">查看任务 →</button></div>`
+        ? `<div class="row"><button data-task="${t.id}"><div><strong>#${t.id}　${esc(t.title)}</strong><p>${time(t.chat.find((m) => !m.chat_only)?.time || t.chat[0].time, true)} · ${statusText[t.status]} · ${progressOf(t).headline}</p>${versionInfo(t)}</div></button><span class="spacer"></span><button data-task="${t.id}">查看任务 →</button></div>`
         : releaseRow(t),
     )
     .join("");
@@ -1093,7 +1106,7 @@ function render() {
     ),
   );
   const panelVisible =
-    t && progressOpen && !matchMedia("(max-width:1000px)").matches;
+    hasPlan(t) && progressOpen && !matchMedia("(max-width:1000px)").matches;
   $("main").innerHTML =
     (page === 0 || feature
       ? ""
@@ -1410,7 +1423,10 @@ document.onclick = (e) => {
         jobs[d.role] +
         "</p><p>当前承接任务数 · " +
         tasks.filter(
-          (t) => t.status === "running" && Math.min(t.at, 3) === +d.role,
+          (t) =>
+            t.is_task !== false &&
+            t.status === "running" &&
+            Math.min(t.at, 3) === +d.role,
         ).length +
         "</p>",
     );
@@ -1466,7 +1482,7 @@ document.onclick = (e) => {
           i === 1
             ? t?.summary
             : i === 0
-              ? t?.chat[0].text
+              ? t?.chat.find((m) => m.user && !m.chat_only)?.text
               : i === 2
                 ? t.steps
                     .slice(prepCount)

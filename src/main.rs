@@ -49,6 +49,8 @@ struct Task {
     rev: i32,
     title: String,
     status: String,
+    #[serde(default)]
+    is_task: bool,
     chat: Vec<Value>,
     steps: Vec<String>,
     at: usize,
@@ -106,19 +108,20 @@ impl Task {
         }
     }
     fn ask(&mut self, msg: &str) {
-        self.title = msg.chars().take(30).collect();
+        if !self.is_task {
+            self.title = msg.chars().take(30).collect();
+            self.steps.clear();
+        }
         self.say(true, msg);
+        // New turns stay private until the chief identifies a business request.
+        self.chat.last_mut().unwrap()["chat_only"] = json!(true);
         self.at = 0;
         self.summary.clear();
         if self.previous.is_none() {
             self.html.clear();
         }
-        self.steps = ["沟通需求与分派职责", "整理并提交需求", "拆分开发任务"]
-            .map(String::from)
-            .to_vec();
         self.status = "running".into();
         self.error.clear();
-        self.log("总指挥收到需求")
     }
     fn advance(&mut self, reply: &str) -> Result<(), String> {
         let reply = reply.trim();
@@ -130,13 +133,39 @@ impl Task {
                 let v: Value = serde_json::from_str(reply).map_err(|_| "总指挥未返回有效 JSON")?;
                 let answer = v["reply"]
                     .as_str()
-                    .filter(|x| !x.is_empty())
+                    .filter(|x| !x.trim().is_empty())
                     .ok_or("缺少回复")?;
-                self.say(false, answer.trim());
-                if let Some(title) = v["title"].as_str().filter(|s| !s.is_empty()) {
+                let intent = v["intent"].as_str().unwrap_or("chat");
+                let business = matches!(intent, "clarify" | "develop");
+                if (business || !self.is_task)
+                    && let Some(title) = v["title"].as_str().filter(|s| !s.is_empty())
+                {
                     self.title = title.chars().take(40).collect()
                 }
-                if v["ready"] != true {
+                if !business {
+                    self.say(false, answer.trim());
+                    self.chat.last_mut().unwrap()["chat_only"] = json!(true);
+                    self.status = if self.is_task { "waiting" } else { "chat" }.into();
+                    return Ok(());
+                }
+                if let Some(message) = self.chat.last_mut() {
+                    message["chat_only"] = json!(false);
+                    if v["title"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                        self.title = message["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(30)
+                            .collect();
+                    }
+                }
+                self.say(false, answer.trim());
+                self.is_task = true;
+                self.steps = ["沟通需求与分派职责", "整理并提交需求", "拆分开发任务"]
+                    .map(String::from)
+                    .to_vec();
+                self.log("总指挥收到需求");
+                if intent == "clarify" {
                     self.status = "waiting".into();
                     self.log("等待补充需求");
                     return Ok(());
@@ -194,12 +223,17 @@ impl Task {
         let dialogue = || {
             self.chat
                 .iter()
-                .filter(|m| m.get("agent").is_none())
+                .filter(|m| m.get("agent").is_none() && (self.at == 0 || m["chat_only"] != true))
+                .map(|m| json!({"user":m["user"],"text":m["text"]}))
                 .collect::<Vec<_>>()
         };
         let role = match self.at {
             0 => format!(
-                "你是 Luna 总指挥。用自然、简洁的中文直接回答，先给结论，再补充必要细节。普通问答或讨论方案时 ready 为 false。用户明确要求开发或修改本机单页网页且信息足够时，ready 为 true，用一两句说明用户将看到的具体效果。缺少关键信息时，先问一个最影响结果的问题。不要重复用户原话、寒暄、播报角色交接或声称已完成开发。复杂回答用短段落、简短小标题和列表，保留代码和报错原文。仅输出 JSON 对象，字段 title 为短标题、reply 为中文回复、ready 为布尔值。对话 {}",
+                "你是 Luna 总指挥。结合上下文独立判断用户最新一轮的真实意图。仅输出 JSON 对象，包含 title（短标题）、reply（自然简洁的中文回复）、intent（只能是 chat、clarify 或 develop）。\n\
+                chat：问候、感谢、闲聊、无关问题、知识咨询、讨论可行性或只要解释方案。正常回应，不引导立项、不追问开发细节、不播报分工。已选模块、曾经开发过功能或提到业务名词都不足以立项。\n\
+                clarify：有明确的业务开发或修改请求，但缺少关键信息，只问一个最影响实现的问题。\n\
+                develop：明确要求开发或修改本机网页且信息足够，或用户补全、确认了此前需求。用一两句说明预期效果，不能声称已完成。问候中包含明确需求时按需求处理。\n\
+                拿不准用户是否要求实际开发时选 chat。复杂回复用短段落和列表，保留代码和报错原文。对话 {}",
                 json!(dialogue())
             ),
             1 => format!(
@@ -271,11 +305,14 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
             .map_err(|e| e.1)?;
         save(db, owner, t).await.map_err(|e| e.1)?;
     }
-    if t.at < t.steps.len() {
+    if t.at == 0 || t.at < t.steps.len() {
         let reply = tokio::time::timeout(deepseek::step_timeout(t), model(db, t))
             .await
             .map_err(|_| "执行超时")??;
         t.advance(&reply)?;
+        if t.status == "chat" || t.status == "waiting" {
+            return Ok(());
+        }
         if t.status == "done" {
             // Persist the exact candidate before touching the ref. Retry only Git after a crash.
             t.status = "running".into();
@@ -306,7 +343,9 @@ async fn run(db: Db, owner: i32, mut t: Task) {
         if let Err(e) = step(&db, owner, &mut t).await {
             t.error = e;
             t.status = "failed".into();
-            t.log("执行失败")
+            if t.is_task {
+                t.log("执行失败")
+            }
         }
         if let Err(e) = save(&db, owner, &mut t).await {
             eprintln!("{e:?}");
@@ -314,10 +353,28 @@ async fn run(db: Db, owner: i32, mut t: Task) {
         }
     }
 }
+// Older waiting rows mixed conversation and requirements. Keep their history
+// private until the chief can classify the next turn, without rewriting it.
+fn with_intent(mut body: Value) -> Value {
+    if body.get("is_task").is_none() {
+        let pending = body["status"] == "waiting" && body["at"] == 0;
+        body["is_task"] = json!(!pending);
+        if pending {
+            body["logs"] = json!([]);
+            body["steps"] = json!([]);
+            if let Some(messages) = body["chat"].as_array_mut() {
+                for m in messages {
+                    m["chat_only"] = json!(true);
+                }
+            }
+        }
+    }
+    body
+}
 async fn load(db: &Client, owner: i32, id: i64) -> Api<Task> {
     let row = db
         .query_opt("SELECT t.body FROM tasks t JOIN conversations c ON t.conversation_id=c.id WHERE t.id=$1 AND c.owner_id=$2 AND c.deleted_at IS NULL",&[&id,&owner]).await.map_err(err)?.ok_or_else(conversations::missing)?;
-    serde_json::from_value(row.get(0)).map_err(err)
+    serde_json::from_value(with_intent(row.get(0))).map_err(err)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -369,7 +426,7 @@ async fn action(
     match a.op.as_str() {
         "ask"
             if t.status.is_empty()
-                || matches!(t.status.as_str(), "waiting" | "failed" | "done") =>
+                || matches!(t.status.as_str(), "chat" | "waiting" | "failed" | "done") =>
         {
             let m = a.msg.as_deref().unwrap_or("").trim();
             if m.is_empty() || m.len() > 12000 {
@@ -384,7 +441,10 @@ async fn action(
             {
                 return Err(err("同一功能的新版本不能切换模块"));
             }
-            if t.status == "done" || !t.git.branch.is_empty() {
+            if t.status == "done"
+                || !t.git.branch.is_empty()
+                || (t.status == "failed" && t.is_task && t.at > 0)
+            {
                 let feature = if t.status == "done" {
                     upgrade.then(|| t.feature_id())
                 } else {
@@ -407,7 +467,9 @@ async fn action(
         "retry" if t.status == "failed" => {
             t.error.clear();
             t.status = "running".into();
-            t.log("重新执行")
+            if t.is_task {
+                t.log("重新执行")
+            }
         }
         "beta_pin" if t.status == "done" => {
             versions::verify(&t).await?;
@@ -541,12 +603,18 @@ async fn list(State(db): State<Db>, Extension(me): Extension<Member>) -> Api<Jso
         .await
         .map_err(err)?
         .iter()
-        .filter_map(|r| project(&me, r.get(0)))
+        .filter_map(|r| project(&me, with_intent(r.get(0))))
         .collect(),
     ))
 }
 fn project(me: &Member, mut t: Value) -> Option<Value> {
     let has = |i| me.platforms.contains(&i);
+    if !has(0) {
+        if t["is_task"] == false {
+            return None;
+        }
+        t["chat"].as_array_mut()?.retain(|m| m["chat_only"] != true);
+    }
     if let Some(module_id) = t["module_id"].as_i64()
         && !has(module_id as i32)
     {
@@ -564,8 +632,12 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
         t["steps"] = json!([]);
     }
     if !has(1) {
-        let latest = t["logs"].as_array()?.last()?;
-        t["logs"] = if has(2) { json!([latest]) } else { json!([]) }
+        let logs = t["logs"].as_array_mut()?;
+        if has(2) {
+            logs.drain(..logs.len().saturating_sub(1));
+        } else {
+            logs.clear();
+        }
     }
     if !has(4) {
         t["feature_name"] = Value::Null;
@@ -727,6 +799,59 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     #[test]
+    fn chat_is_private_until_a_business_request() {
+        let mut t = Task {
+            module_id: Some(7),
+            ..Default::default()
+        };
+        let mut reader = Member {
+            id: 1,
+            name: "test".into(),
+            role: 2,
+            platforms: vec![5],
+        };
+        t.ask("你好，今天天气怎样？");
+        assert!(project(&reader, json!(t)).is_none());
+        t.advance(r#"{"intent":"chat","reply":"你好！","ready":true}"#)
+            .unwrap();
+        assert!(!t.is_task && t.steps.is_empty() && t.logs.is_empty());
+        assert_eq!(t.status, "chat");
+        assert!(project(&reader, json!(t)).is_none());
+        reader.platforms = vec![0];
+        assert_eq!(
+            project(&reader, json!(t)).unwrap()["chat"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        t.ask("帮我做一个报表");
+        assert!(t.prompt().contains("天气"));
+        t.advance(r#"{"intent":"clarify","reply":"报表展示哪些数据？","title":"报表"}"#)
+            .unwrap();
+        t.ask("谢谢你");
+        t.advance(r#"{"intent":"chat","reply":"不用谢","title":"感谢"}"#)
+            .unwrap();
+        assert_eq!(t.title, "报表");
+        assert_eq!(t.status, "waiting");
+        t.ask("展示销售额");
+        t.advance(r#"{"intent":"develop","reply":"开始制作销售报表"}"#)
+            .unwrap();
+        assert!(t.is_task && t.at == 1);
+        assert!(!t.prompt().contains("天气") && !t.prompt().contains("谢谢你"));
+        reader.platforms = vec![5];
+        let view = project(&reader, json!(t)).unwrap();
+        assert!(!view["chat"].to_string().contains("天气"));
+        assert!(view["chat"].to_string().contains("销售额"));
+    }
+    #[test]
+    fn legacy_unclassified_messages_stay_in_history() {
+        let old = with_intent(json!({"status":"waiting","at":0,"chat":[{"text":"hello"}]}));
+        assert_eq!(old["is_task"], false);
+        assert_eq!(old["chat"][0]["text"], "hello");
+        assert_eq!(with_intent(json!({"status":"done"}))["is_task"], true);
+    }
+    #[test]
     fn business_context_reaches_every_role_but_only_id_is_stored() {
         let mut t = Task {
             module_id: Some(7),
@@ -746,11 +871,11 @@ mod tests {
     fn clarify_then_develop() {
         let mut t = Task::default();
         t.ask("网页");
-        t.advance(r#"{"ready":false,"reply":"需要什么功能？"}"#)
+        t.advance(r#"{"intent":"clarify","reply":"需要什么功能？"}"#)
             .unwrap();
         assert_eq!((&*t.status, t.at), ("waiting", 0));
         t.ask("计时");
-        t.advance(r#"{"ready":true,"title":"计时","reply":"收到"}"#)
+        t.advance(r#"{"intent":"develop","title":"计时","reply":"收到"}"#)
             .unwrap();
         assert_eq!(t.chat.len(), 5);
         assert_eq!(t.chat[4]["agent"], 0);

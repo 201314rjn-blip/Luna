@@ -428,6 +428,54 @@ try {
     (await (await b.request.get(base + "/api/versions")).json()).length,
     0,
   );
+  await b.click('nav [data-nav="0"]');
+  await b.click("#threads .fresh");
+  await b.selectOption("#chatModule", { label: mod });
+  const talk = async (msg, reply) => {
+    await b.fill(".composer textarea", msg);
+    await b.press(".composer textarea", "Enter");
+    await b
+      .locator(".messages")
+      .getByText(reply, { exact: true })
+      .last()
+      .waitFor();
+  };
+  await talk("isolated-history-chat", "你好，很高兴见到你。");
+  const [chat] = await list(b);
+  assert.equal(chat.is_task, false);
+  assert.deepEqual(chat.logs, []);
+  assert.deepEqual(chat.steps, []);
+  assert.equal(
+    await b.locator("#toggleProgress, .progressBrief, .step").count(),
+    0,
+  );
+  for (const platform of [5, 1, 2]) {
+    await b.click('nav [data-nav="' + platform + '"]');
+    assert.equal(
+      await b.locator('main [data-task="' + chat.id + '"]').count(),
+      0,
+    );
+  }
+  await b.click('nav [data-nav="0"]');
+  await b.click('.thread[data-task="' + chat.id + '"]');
+  await talk("要做业务页面", "页面需要展示什么？");
+  await b.waitForSelector("#toggleProgress");
+  await b.click('nav [data-nav="5"]');
+  await b.click('main [data-task="' + chat.id + '"]');
+  assert.equal(await send(b, "展示库存数量"), chat.id);
+  await talk("谢谢", "你好，很高兴见到你。");
+  await b.waitForFunction(
+    () =>
+      document.querySelectorAll(".messages .message").length > 2 &&
+      !document.querySelector("#toggleProgress") &&
+      !document.querySelector(".liveAgent"),
+  );
+  const records = await list(b);
+  assert.deepEqual(
+    records.filter((t) => t.is_task).map((t) => t.id),
+    [chat.id],
+  );
+  assert.ok(records.some((t) => t.status === "chat"));
   assert.deepEqual(errors, []);
   console.log("Private history smoke OK");
 } finally {
