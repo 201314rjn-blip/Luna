@@ -101,7 +101,14 @@ try {
   await q.locator("nav button").filter({ hasText: mod }).waitFor();
   for (const path of ["/api/admin", "/api/models", "/beta/1", "/live/1"])
     assert.equal(await api(q, path), 403, path);
-  for (const op of ["publish", "retry", "beta_pass", "beta_fail", "withdraw"])
+  for (const op of [
+    "gate",
+    "publish",
+    "retry",
+    "beta_pass",
+    "beta_fail",
+    "withdraw",
+  ])
     assert.equal(await api(q, "/api/tasks", { id: 1, op, rev: 1 }), 403);
   assert.equal(
     await api(q, "/api/admin", { op: "enable", id: 1, enabled: false }),

@@ -98,7 +98,8 @@ async fn guard(
     }
     let mut r = next.run(req).await;
     r.headers_mut()
-        .insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+        .entry(header::X_FRAME_OPTIONS)
+        .or_insert("DENY".parse().unwrap());
     r.headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     r

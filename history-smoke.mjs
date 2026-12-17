@@ -155,6 +155,10 @@ try {
   const rejected = (await list(b))[0];
   assert.equal(rejected.git.commit, git.commit);
   assert.equal(
+    await post(b, "tasks", { op: "gate", id: y, rev: rejected.rev }),
+    400,
+  );
+  assert.equal(
     await post(b, "tasks", { op: "publish", id: y, rev: rejected.rev }),
     400,
   );
@@ -165,10 +169,47 @@ try {
   await b.waitForSelector(".review.pass");
   assert.equal((await list(b))[0].git.approved, git.commit);
   await b.click('nav [data-nav="4"]');
+  assert.ok(await control("publish").isDisabled());
+  assert.equal(
+    await post(b, "tasks", {
+      op: "publish",
+      id: y,
+      rev: (await list(b))[0].rev,
+    }),
+    400,
+  );
+  await control("gate").click();
+  await b.waitForSelector(".gateStatus.ready");
+  const official = base + "/business/" + selected;
+  assert.equal((await b.request.get(official)).status(), 404);
+  // A second publisher checks the same empty module before B goes live.
+  await a.reload();
+  await a.selectOption("#chatModule", { label: mod });
+  const other = await send(a, "isolated-history-race-" + suffix);
+  const decide = async (op) => {
+    const task = (await list(a)).find((t) => t.id === other);
+    return post(a, "tasks", { op, id: other, rev: task.rev });
+  };
+  assert.equal(await decide("beta_pass"), 200);
+  assert.equal(await decide("gate"), 200);
   await control("publish").click();
   await b.waitForSelector(".review.merged");
   const published = (await list(b))[0];
   assert.ok(published.git.merged);
+  assert.equal(await decide("publish"), 400);
+  assert.equal((await list(a)).find((t) => t.id === other).git.merged, "");
+  assert.match(await (await a.request.get(official)).text(), /isolated/);
+  await b.click('nav [data-nav="' + selected + '"]');
+  await b.frameLocator(".businessPage iframe").getByText("isolated").waitFor();
+  await b.click('nav [data-nav="4"]');
+  await control("withdraw").click();
+  await control("gate").waitFor();
+  assert.equal((await a.request.get(official)).status(), 404);
+  assert.ok(await control("publish").isDisabled());
+  await control("gate").click();
+  await control("publish").click();
+  await control("withdraw").waitFor();
+  assert.equal((await a.request.get(official)).status(), 200);
   assert.equal((await b.request.get(base + "/live/" + y)).status(), 200);
   assert.equal((await a.request.get(base + "/live/" + y)).status(), 404);
   assert.equal((await a.request.get(base + "/beta/" + x)).status(), 404);
@@ -191,6 +232,7 @@ try {
     "retry",
     "beta_pass",
     "beta_fail",
+    "gate",
     "publish",
     "withdraw",
   ])
@@ -207,6 +249,23 @@ try {
   await send(b, "取消关联");
   assert.equal((await list(b))[0].git.base, published.git.merged);
   assert.equal((await list(b))[0].module_id, null);
+  const unlinked = (await list(b))[0];
+  assert.equal(
+    await post(b, "tasks", {
+      op: "beta_pass",
+      id: unlinked.id,
+      rev: unlinked.rev,
+    }),
+    200,
+  );
+  assert.equal(
+    await post(b, "tasks", {
+      op: "gate",
+      id: unlinked.id,
+      rev: unlinked.rev + 1,
+    }),
+    400,
+  );
   await edit("unpin");
   await b.waitForSelector('.dateGroup:text("今天")');
   await edit("delete");
@@ -216,6 +275,7 @@ try {
   await b.click("#applyThread");
   await b.waitForSelector(".noThreads");
   assert.deepEqual(await list(b), []);
+  assert.equal((await a.request.get(official)).status(), 404);
   assert.equal((await b.request.get(base + "/live/" + y)).status(), 404);
   assert.equal((await b.request.get(base + "/beta/" + x)).status(), 404);
   assert.deepEqual(errors, []);

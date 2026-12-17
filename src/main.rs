@@ -58,6 +58,8 @@ struct Task {
     #[serde(default)]
     git: release::Version,
     #[serde(default)]
+    gate: Option<release::Gate>,
+    #[serde(default)]
     previous: Option<i64>,
     #[serde(default)]
     module_id: Option<i32>,
@@ -212,11 +214,21 @@ impl Task {
 async fn save(db: &Client, owner: i32, t: &mut Task) -> Api<()> {
     let old = t.rev;
     t.rev += 1;
-    if db
-        .execute(
-            "UPDATE tasks t SET body=$1,rev=rev+1 FROM conversations c WHERE t.id=$2 AND t.rev=$3 AND t.conversation_id=c.id AND c.owner_id=$4 AND c.deleted_at IS NULL",
-            &[&json!(t), &t.id, &old,&owner],
+    let update = "UPDATE tasks t SET body=$1,rev=rev+1 FROM conversations c WHERE t.id=$2 AND t.rev=$3 AND t.conversation_id=c.id AND c.owner_id=$4 AND c.deleted_at IS NULL";
+    // A new official version and the publisher's task must become visible together.
+    let sql = if t.published && t.gate.is_some() {
+        format!(
+            "WITH saved AS ({update} RETURNING t.id,t.body)
+        INSERT INTO module_releases(module_id,task_id,version)
+        SELECT (body->>'module_id')::int,id,body#>>'{{git,merged}}' FROM saved
+        ON CONFLICT(module_id) DO UPDATE SET task_id=excluded.task_id,
+        version=excluded.version,released_at=clock_timestamp()"
         )
+    } else {
+        update.to_owned()
+    };
+    if db
+        .execute(&sql, &[&json!(t), &t.id, &old, &owner])
         .await
         .map_err(err)?
         != 1
@@ -293,7 +305,7 @@ async fn action(
     Json(a): Json<Action>,
 ) -> Api<Json<i64>> {
     let permission = match a.op.as_str() {
-        "publish" | "withdraw" => 4,
+        "gate" | "publish" | "withdraw" => 4,
         "beta_pass" | "beta_fail" => 6,
         _ => 0,
     };
@@ -354,20 +366,15 @@ async fn action(
             } else {
                 Op::Fail
             };
+            t.gate = None;
             release::apply(&db, me.id, &mut t, op).await?;
         }
-        "publish" if t.status == "done" && !t.published => {
-            if t.git.approved.is_empty() || t.git.approved != t.git.commit || t.git.rejected {
-                return Err(err("请先在 BETA 平台测试通过当前提交"));
-            }
-            if t.git.merged.is_empty() {
-                release::apply(&db, me.id, &mut t, Op::Publish).await?;
-            }
-            t.published = true;
-            t.log("已发布至本机")
+        "gate" | "publish" if t.status == "done" && !t.published => {
+            release::gate(&db, &me, &mut t, a.op == "publish").await?;
         }
         "withdraw" if t.status == "done" && t.published => {
             t.published = false;
+            t.gate = None;
             t.log("已撤回发布")
         }
         _ => return Err(err("当前状态不支持此操作")),
@@ -425,6 +432,7 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
         && !has(module_id as i32)
     {
         t["module_id"] = Value::Null;
+        t["gate"] = Value::Null;
     }
     if !has(0) && !has(5) {
         if !has(1) && !has(2) && t["status"] != "done" {
@@ -440,7 +448,8 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
         t["logs"] = if has(2) { json!([latest]) } else { json!([]) }
     }
     if !has(4) {
-        t["published"] = Value::Null
+        t["published"] = Value::Null;
+        t["gate"] = Value::Null;
     }
     Some(t)
 }
@@ -449,6 +458,13 @@ async fn page(
     Extension(me): Extension<Member>,
     Path((mode, id)): Path<(String, i64)>,
 ) -> Api<Response> {
+    if mode == "business" {
+        let module = i32::try_from(id).map_err(|_| err("业务模块不存在"))?;
+        modules::business_context(&db, &me, module).await?;
+        let row=db.query_opt("SELECT t.body->>'html' FROM active_module_releases r JOIN tasks t ON t.id=r.task_id WHERE r.module_id=$1",&[&module]).await.map_err(err)?.ok_or_else(||(StatusCode::NOT_FOUND,"此模块暂无正式版".into()))?;
+        let html: String = row.get(0);
+        return Ok(([(header::X_FRAME_OPTIONS,"SAMEORIGIN"),(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'")],Html(html)).into_response());
+    }
     me.check(if mode == "beta" { 6 } else { 4 })?;
     let t = load(&db, me.id, id).await?;
     if t.status != "done" || !(mode == "beta" || mode == "live" && t.published) {

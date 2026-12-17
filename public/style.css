@@ -1483,6 +1483,35 @@ nav .active .moduleTag {
 .businessPage {
   padding: 28px;
 }
+.gateStatus, .officialBar {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #f3f4fd;
+  color: #51567e;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.gateStatus.ready, .officialBar {
+  background: #eaf8f3;
+  color: #176a52;
+}
+.officialBar {
+  justify-content: space-between;
+  margin: 16px 0 12px;
+}
+.businessPage iframe {
+  display: block;
+  width: 100%;
+  height: max(400px, 68dvh);
+  border-radius: 10px;
+  border: 1px solid #dddff1;
+  background: white;
+}
 .businessPage p {
   white-space: pre-wrap;
   margin-top: 18px;
