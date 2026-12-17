@@ -12,6 +12,11 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(origin);
   await page.waitForSelector("#submit:enabled");
+  await page.evaluate(async () => {
+    const background = new Image();
+    background.src = "/moonlight.jpg";
+    await background.decode();
+  });
   assert.equal(page.url(), origin + "/login");
   for (const path of [
     "/api/admin",
@@ -116,6 +121,15 @@ try {
     assert.equal(await page.inputValue("textarea"), "保留草稿\n");
     await page.click(".crew");
     assert.ok(await page.isVisible("dialog"));
+    const portraits = await page
+      .locator("dialog .agent .avatar")
+      .evaluateAll(async (nodes) => {
+        const sheet = new Image();
+        sheet.src = "/team.jpg";
+        await sheet.decode();
+        return nodes.map((node) => getComputedStyle(node).backgroundPosition);
+      });
+    assert.equal(new Set(portraits).size, 4);
     await page.click(".close");
     for (const width of [390, 1100, 1280, 1440]) {
       await page.setViewportSize({ width, height: 800 });

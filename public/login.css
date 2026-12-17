@@ -39,7 +39,9 @@ body {
 }
 aside {
   position: relative;
-  background: #252355 url(/night.svg) center center/cover;
+  background:
+    linear-gradient(180deg, #090d390d 0%, transparent 75%, #0b103bab),
+    #252355 url(/moonlight.jpg) center 16% / cover;
   color: white;
   padding: clamp(32px, 4vw, 60px);
   overflow: hidden;
@@ -63,7 +65,7 @@ footer {
   height: 44px;
 }
 .intro {
-  margin-top: clamp(56px, 10vh, 98px);
+  margin-top: clamp(30px, 5vh, 58px);
   text-shadow: 0 2px 14px #17134933;
 }
 h1 {
@@ -229,7 +231,9 @@ footer svg {
   }
   aside {
     padding: 36px 9%;
-    background-position: 61% center;
+    background-position:
+      center,
+      88% 30%;
   }
   .brand {
     font-size: 28px;
@@ -240,7 +244,7 @@ footer svg {
     height: 36px;
   }
   .intro {
-    margin-top: 54px;
+    margin-top: 40px;
   }
   h1 {
     font-size: clamp(22px, 3.2vw, 28px);
@@ -286,13 +290,14 @@ footer svg {
   aside {
     background-position:
       center,
-      20% 55%;
+      right 59%;
     background-size:
       cover,
-      132% auto;
+      67% auto;
     padding: 24px 7%;
     background-image:
-      linear-gradient(90deg, #17194199, transparent 76%), url(/night.svg);
+      linear-gradient(90deg, #171941 0%, #1d277c 33%, transparent 68%),
+      url(/moonlight.jpg);
   }
   .brand {
     font-size: 27px;

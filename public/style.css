@@ -48,10 +48,18 @@ svg {
   stroke-width: 1.8;
   flex: none;
 }
-svg.robot {
-  width: revert;
-  height: revert;
-  overflow: visible;
+.avatar {
+  display: inline-block;
+  vertical-align: middle;
+  width: var(--size);
+  height: var(--size);
+  flex: none;
+  border-radius: 50%;
+  background: #eeeaff url(/team.jpg) no-repeat;
+  background-size: 200% 200%;
+  box-shadow:
+    0 0 0 2px white,
+    0 2px 6px #3b35651f;
 }
 aside {
   position: fixed;
@@ -872,7 +880,7 @@ dialog p {
   .agent {
     padding: 16px 10px;
   }
-  .agent .robot {
+  .agent .avatar {
     width: 50px;
   }
   .agent p {
@@ -935,7 +943,7 @@ dialog p {
     position: static;
     margin-left: 3px;
   }
-  .agent .robot {
+  .agent .avatar {
     width: 38px;
     height: 45px;
   }
@@ -1050,7 +1058,7 @@ dialog p {
     margin-top: 0;
     height: 21px;
   }
-  .owner svg.robot {
+  .owner .avatar {
     width: 20px;
     height: 20px;
   }
@@ -1714,10 +1722,10 @@ body footer {
 .threadHead .crew {
   gap: 0;
 }
-.crew .robot + .robot {
-  margin-left: -6px;
+.crew .avatar + .avatar {
+  margin-left: -4px;
 }
-.crew span {
+.crew span:not(.avatar) {
   margin-left: 8px;
 }
 .mobileNew {
@@ -1804,7 +1812,7 @@ body footer {
   padding-left: 43px;
   position: relative;
 }
-.conversation .message > .robot {
+.conversation .message > .avatar {
   position: absolute;
   left: 0;
   top: -3px;
@@ -1852,9 +1860,9 @@ body footer {
   top: 16px;
   right: 15px;
 }
-#detail .agent .robot {
-  width: 48px;
-  height: 48px;
+#detail .agent .avatar {
+  width: clamp(49px, 9vw, 66px);
+  height: clamp(49px, 9vw, 66px);
 }
 #detail .agent p {
   display: block;
@@ -1867,7 +1875,7 @@ body footer {
   .threadHead {
     padding: 12px 16px;
   }
-  .crew span {
+  .crew span:not(.avatar) {
     display: none;
   }
   .conversation .messages {
@@ -1914,7 +1922,7 @@ body footer {
     font-size: 23px;
     gap: 7px;
   }
-  .startChat .robot {
+  .startChat .avatar {
     width: 49px;
     height: 49px;
   }
@@ -1947,7 +1955,7 @@ body footer {
   .conversation .message:not(.mine) {
     padding-left: 35px;
   }
-  .conversation .message > .robot {
+  .conversation .message > .avatar {
     width: 29px;
     height: 29px;
   }
@@ -2401,7 +2409,7 @@ dialog #applyThread.danger {
     padding: 9px;
     gap: 6px;
   }
-  .progressBrief > .robot {
+  .progressBrief > .avatar {
     display: none;
   }
   .briefText span {
@@ -2590,8 +2598,8 @@ a:focus-visible {
   padding: 44px 40px 77px;
   border-radius: 26px 26px 0 0;
   background:
-    linear-gradient(90deg, #1a1d55b0 0%, #24215755 44%, transparent 72%),
-    url(/night.svg) center 57.5% / cover;
+    linear-gradient(90deg, #161e63 0%, #253385 32%, transparent 66%),
+    #161e63 url(/moonlight.jpg) right 60% / 68% auto no-repeat;
   color: white;
 }
 .conversation .welcome h3 {
@@ -2674,10 +2682,7 @@ a:focus-visible {
     padding: 30px 19px 62px;
     background-position:
       center,
-      25% 58%;
-    background-size:
-      cover,
-      130% auto;
+      right 60%;
     border-radius: 20px 20px 0 0;
   }
   .conversation .welcome h3 {
@@ -2831,10 +2836,7 @@ aside {
     padding: 29px 24px 63px;
     background-position:
       center,
-      20% 58%;
-    background-size:
-      cover,
-      115% auto;
+      right 60%;
   }
   .conversation .welcome h3 {
     font-size: 24px;
@@ -2990,7 +2992,7 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
 @media (max-width: 400px) {
   .starters svg,
   .templateChip svg,
-  .threadHead .crew .robot:not(:first-child) {
+  .threadHead .crew .avatar:not(:first-child) {
     display: none;
   }
   .tools .templateChip {
@@ -3002,7 +3004,7 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
   .conversation .welcome {
     background-position:
       center,
-      0 57%;
+      right 60%;
   }
   .conversation .messages {
     padding: 9px;
