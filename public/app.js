@@ -131,6 +131,20 @@ function progressOf(t) {
   const phase = planned ? "开发" : "需求准备";
   const done = t.status === "done";
   const index = done ? null : t.at;
+  if (!done && t.at === t.steps.length)
+    return {
+      planned,
+      start,
+      total,
+      completed,
+      phase,
+      done,
+      index,
+      headline: "Git 自动提交",
+      current: "保存开发成果",
+      owner: "技术官",
+      percent: 100,
+    };
   const headline = done
     ? "开发已完成"
     : phase + "第 " + (completed + 1) + " 步，共 " + total + " 步";
@@ -187,7 +201,7 @@ function timeline(t) {
   return `<article class="card progress" id="plan"><h2>${icon("list-tree")}任务进度<span class="spacer"></span>${t.summary ? '<button id="summary">' + icon("file-text") + "需求汇总</button>" : ""}<button data-nav="5">全部任务 ${icon("chevron-right")}</button></h2>
  <div class="overview">
  ${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
- <div class="stageBox state-${t.status}" role="status">
+ ${versionInfo(t)}<div class="stageBox state-${t.status}" role="status">
  <div class="stageTitle"><strong>${p.headline}</strong><span>${p.done ? "100%" : progressLabel(t, t.at)}</span></div>
  ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${robot(Math.min(t.at, 3), 24)}Luna ${p.owner}</div>`}
  <div class="meter" role="progressbar" aria-label="${p.phase}进度" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.percent}%"></div></div>
@@ -464,6 +478,8 @@ function speaker(agent) {
 function activeSpeaker(t) {
   if (!["running", "failed"].includes(t.status)) return "";
   const agent = Math.min(t.at, 3);
+  if (t.at === t.steps.length)
+    return `<div class="message liveAgent">${speaker(3)}<div class="bubble">${t.status === "failed" ? "提交失败，重试只会保存源码，不重复生成。" : "正在提交源码…"}</div></div>`;
   const work = [
     "我正在确认你的需求…",
     "我正在整理对话中的需求和验收条件…",
@@ -492,11 +508,12 @@ function chat(t) {
     )
     .join("");
   let bottom;
-  if (t.status === "done")
+  if (t.status === "done") {
+    const review = can(6) && !t.git?.approved && !t.published;
     bottom =
-      `<div class="bar"><button class="outline" data-nav="4">发布平台</button><a class="primary" href="/beta/${t.id}" target="_blank" rel="noopener">${icon("play")}预览成果</a></div>` +
+      `<div class="bar"><button class="outline" data-nav="${review ? 6 : 4}">${review ? "BETA 测试" : "发布平台"}</button><a class="primary" href="/beta/${t.id}" target="_blank" rel="noopener">${icon("play")}预览成果</a></div>` +
       composer(t);
-  else if (t.status === "running") bottom = "";
+  } else if (t.status === "running") bottom = "";
   else bottom = composer(t);
   const inline = matchMedia("(max-width:1000px)").matches;
   return `<article class="card chat">${header}<div class="messages" role="log">${messages}${activeSpeaker(t)}
@@ -681,6 +698,67 @@ async function loadModels() {
 function settings() {
   return `<div class="configTitle"><h2>${icon("sliders-horizontal")}模型配置</h2><p>每个角色单独保存。测试连接使用当前填写的配置，会消耗少量 API 额度。</p></div><div id="models">正在加载模型配置…</div><article class="card records">${records()}</article>`;
 }
+function versionInfo(t) {
+  const v = t.git;
+  if (!v?.branch) return "";
+  const hash = (id) => `<code title="${esc(id)}">${esc(id.slice(0, 8))}</code>`;
+  return `<div class="versionInfo">${icon("git-branch")}<code>${esc(v.branch)}</code>
+    ${v.commit ? icon("git-commit-horizontal") + hash(v.commit) : "开发中"}
+    ${v.merged ? icon("git-merge") + "main " + hash(v.merged) : ""}</div>`;
+}
+function releaseRow(t) {
+  const v = t.git || {};
+  const pass = !!v.commit && v.approved === v.commit && !v.rejected;
+  const state = v.merged
+    ? "merged"
+    : t.published
+      ? "legacy"
+      : pass
+        ? "pass"
+        : v.rejected
+          ? "fail"
+          : "pending";
+  const label = {
+    merged: t.published ? "已合并 · 已发布" : "已合并 · 已撤回",
+    legacy: "历史发布",
+    pass: "测试通过",
+    fail: "测试未通过 · 分支已保留",
+    pending: "待测试",
+  }[state];
+  const actionButton = (op, label, primary = false, disabled = false) =>
+    `<button class="${primary ? "primary" : "outline"}" data-id="${t.id}" data-action="${op}" ${disabled ? "disabled" : ""}>${label}</button>`;
+  let controls = `<a target="_blank" rel="noopener" href="/beta/${t.id}">预览测试 ${icon("external-link")}</a>`;
+  if (page === 6) {
+    if (!v.merged && !t.published) {
+      if (!v.rejected) controls += actionButton("beta_fail", "测试不通过");
+      if (!pass)
+        controls += actionButton(
+          "beta_pass",
+          v.rejected ? "复测通过" : "测试通过",
+          true,
+        );
+    }
+    if (pass || t.published)
+      controls += '<button class="outline" data-nav="4">前往发布 →</button>';
+  } else if (t.published) {
+    controls +=
+      `<a target="_blank" rel="noopener" href="/live/${t.id}">打开发布页</a>` +
+      actionButton("withdraw", "撤回发布");
+  } else if (v.merged)
+    controls += actionButton("publish", "重新开放发布页", true);
+  else {
+    if (!pass)
+      controls +=
+        '<button class="outline" data-nav="6">前往 BETA 测试</button>';
+    controls += actionButton("publish", "合并到 main 并发布", true, !pass);
+  }
+  return `<div class="row releaseRow"><div class="releaseMeta">
+  <button data-task="${t.id}"><strong>#${t.id}　${esc(t.title)}</strong></button>
+  <p>${time(t.chat[0].time, true)} <span class="review ${state}">${label}</span></p>
+  ${versionInfo(t) || "<p>历史版本 · 首次登记测试时将创建分支并提交</p>"}
+  </div><div class="releaseActions">${controls}</div></div>`;
+}
+
 function records() {
   if (page === 3)
     return [
@@ -711,9 +789,10 @@ function records() {
       .join("");
   return tasks
     .filter((t) => page === 5 || t.status === "done")
-    .map(
-      (t) =>
-        `<div class="row"><button data-task="${t.id}"><div><strong>#${t.id}　${esc(t.title)}</strong><p>${time(t.chat[0].time, true)} · ${statusText[t.status]}${t.steps.length ? " · " + (t.status === "done" ? "开发完成 " + progressOf(t).total + " 步" : progressOf(t).headline) : ""}</p></div></button><span class="spacer"></span>${page === 5 ? '<button data-task="' + t.id + '">查看任务 →</button>' : `<a target="_blank" rel="noopener" href="/beta/${t.id}">预览</a>${page === 4 ? `${t.published ? '<a target="_blank" rel="noopener" href="/live/' + t.id + '">打开发布页</a>' : ""}<button class="outline" data-id="${t.id}" data-action="${t.published ? "withdraw" : "publish"}">${t.published ? "撤回发布" : "发布到本机"}</button>` : '<button data-nav="4">前往发布 →</button>'}`}</div>`,
+    .map((t) =>
+      page === 5
+        ? `<div class="row"><button data-task="${t.id}"><div><strong>#${t.id}　${esc(t.title)}</strong><p>${time(t.chat[0].time, true)} · ${statusText[t.status]} · ${progressOf(t).headline}</p>${versionInfo(t)}</div></button><span class="spacer"></span><button data-task="${t.id}">查看任务 →</button></div>`
+        : releaseRow(t),
     )
     .join("");
 }
