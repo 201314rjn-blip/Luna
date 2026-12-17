@@ -1,8 +1,20 @@
 const $ = (q) => document.querySelector(q);
 let setup = false;
-lucide.createIcons();
+async function session(options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    return await fetch("/api/session", {
+      ...options,
+      signal: controller.signal,
+      credentials: "same-origin",
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function init() {
-  const r = await fetch("/api/session");
+  const r = await session();
   if (!r.ok) throw Error();
   const data = await r.json();
   if (data.username) {
@@ -20,7 +32,6 @@ async function init() {
     $("#password").placeholder = "请设置至少 10 个字符的密码";
     $("#submit span").textContent = "创建账号并登录";
   }
-  $("#submit").disabled = false;
 }
 for (const btn of document.querySelectorAll(".eye")) {
   btn.onclick = () => {
@@ -28,10 +39,7 @@ for (const btn of document.querySelectorAll(".eye")) {
       show = input.type === "password";
     input.type = show ? "text" : "password";
     btn.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
-    btn.innerHTML = show
-      ? '<i data-lucide="eye-off"></i>'
-      : '<i data-lucide="eye"></i>';
-    lucide.createIcons();
+    btn.setAttribute("aria-pressed", String(show));
   };
 }
 $("form").oninput = () => ($("#error").textContent = "");
@@ -54,7 +62,7 @@ $("form").onsubmit = async (e) => {
   $("#submit").setAttribute("aria-busy", "true");
   $("#error").textContent = "";
   try {
-    const r = await fetch("/api/session", {
+    const r = await session({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -65,20 +73,42 @@ $("form").onsubmit = async (e) => {
       }),
     });
     if (r.ok) {
-      localStorage.setItem("luna.auth", String(Date.now()));
+      const check = await session();
+      if (!check.ok || !(await check.json()).username) {
+        $("#error").textContent =
+          "浏览器未保存登录状态，请允许此网站使用 Cookie 后重试。";
+        return;
+      }
+      try {
+        localStorage.setItem("luna.auth", String(Date.now()));
+      } catch {
+        /* Cross-tab notification is optional. */
+      }
       location.replace("/");
       return;
     }
-    $("#error").textContent = await r.text();
-  } catch {
-    $("#error").textContent = "无法连接本机服务，请稍后重试";
+    $("#error").textContent =
+      (await r.text()).trim() ||
+      (r.status === 403
+        ? "登录来源未通过验证，请直接使用浏览器打开本站。"
+        : "登录失败，状态码 " + r.status);
+  } catch (error) {
+    $("#error").textContent =
+      error.name === "AbortError"
+        ? "登录请求超时，请检查 Wi-Fi 后重试。"
+        : "无法连接 Luna 服务，请检查网络后重试。";
+  } finally {
+    $("#submit span").textContent = label;
+    $("#submit").removeAttribute("aria-busy");
+    $("#submit").disabled = false;
   }
-  $("#submit span").textContent = label;
-  $("#submit").removeAttribute("aria-busy");
-  $("#submit").disabled = false;
 };
 $("#reload").onclick = () => location.reload();
-init().catch(() => {
-  $("#error").textContent = "暂时无法连接本机服务";
-  $("#reload").hidden = false;
-});
+if (window.fetch && window.AbortController) {
+  init().catch(() => {
+    $("#error").textContent = "无法检查会话，请重新连接或直接登录。";
+    $("#reload").hidden = false;
+  });
+} else {
+  $("form").onsubmit = null;
+}

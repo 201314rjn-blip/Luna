@@ -518,6 +518,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app = app
         .route_layer(middleware::from_fn_with_state(db.clone(), auth::require))
         .route("/api/session", get(auth::status).post(auth::login))
+        .route("/login", axum::routing::post(auth::login_form))
         .route("/api/logout", axum::routing::post(auth::logout))
         .route("/api/busy", get(auth::busy));
     for (url, file, mime) in [

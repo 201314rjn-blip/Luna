@@ -165,6 +165,10 @@ button {
 .eye:hover {
   color: #6953ed;
 }
+.eye:not([aria-pressed="true"]) svg:last-child,
+.eye[aria-pressed="true"] svg:first-child {
+  display: none;
+}
 .remember {
   width: fit-content;
   font-weight: 400;
