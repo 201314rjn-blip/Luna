@@ -70,7 +70,7 @@ try {
     .locator("#chatModule option")
     .evaluateAll((options) => options.map((o) => o.value));
   assert.ok(choices.filter(Boolean).every((i) => Number(i) >= 7));
-  for (let module_id = 0; module_id < 7; module_id++) {
+  for (const module_id of [-2, 0, 1, 2, 3, 4, 5, 6]) {
     assert.equal(
       await post(b, "tasks", {
         id: 0,
