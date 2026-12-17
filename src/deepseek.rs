@@ -2,7 +2,17 @@ use super::Task;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+pub fn step_timeout(t: &Task) -> Duration {
+    Duration::from_secs(if t.at >= 3 { 900 } else { 300 })
+}
+
 fn payload(t: &Task, model: &str) -> Value {
+    // Each developer step returns the whole page, including the previous code.
+    let limit = match t.at {
+        0..=2 => 2048,
+        _ if t.html.len() > 32 * 1024 => 65536,
+        _ => 32768,
+    };
     let mut body = json!({
         "model":model,
         "messages":[
@@ -11,7 +21,7 @@ fn payload(t: &Task, model: &str) -> Value {
         ],
         "stream":false,
         "thinking":{"type":"disabled"},
-        "max_tokens":if t.at>=3 {16384}else{2048}
+        "max_tokens":limit
     });
     if t.at == 0 {
         body["response_format"] = json!({"type":"json_object"})
@@ -19,10 +29,38 @@ fn payload(t: &Task, model: &str) -> Value {
     body
 }
 
-fn parse(body: &Value) -> Result<String, String> {
+fn parse(body: &Value, limit: u64) -> Result<String, String> {
     let choice = &body["choices"][0];
-    if choice["finish_reason"] != "stop" {
-        return Err("DeepSeek 未完整生成结果，请重试或精简需求".into());
+    match choice["finish_reason"].as_str() {
+        Some("stop") => {}
+        Some("length") => {
+            let used = body["usage"]["completion_tokens"].as_u64();
+            if used.is_some_and(|n| n >= limit) {
+                return Err(format!(
+                    "DeepSeek 输出达到 {limit} token 上限（length），结果已截断。请缩小本次需求范围。"
+                ));
+            }
+            return Err(format!(
+                "DeepSeek 达到上下文或输出长度限制（length，本次输出上限 {limit} token）。请精简输入或分步处理。"
+            ));
+        }
+        Some("content_filter") => {
+            return Err("DeepSeek 触发内容过滤（content_filter），请检查输入内容。".into());
+        }
+        Some("insufficient_system_resource") => {
+            return Err(
+                "DeepSeek 推理资源不足（insufficient_system_resource），请稍后重试当前步骤。"
+                    .into(),
+            );
+        }
+        Some("aborted") => {
+            return Err("DeepSeek 中止了生成（aborted），请稍后重试当前步骤。".into());
+        }
+        Some("tool_calls") => {
+            return Err("DeepSeek 返回了工具调用（tool_calls），未按要求输出文本。".into());
+        }
+        Some(_) => return Err("DeepSeek 返回了无法识别的结束原因，请检查模型配置。".into()),
+        None => return Err("DeepSeek 响应缺少有效的 finish_reason，请稍后重试。".into()),
     }
     let text = choice["message"]["content"].as_str().unwrap_or("").trim();
     if text.is_empty() {
@@ -50,7 +88,7 @@ pub async fn model(db: &tokio_postgres::Client, t: &Task) -> Result<String, Stri
         });
     }
     let (model, key, _) = super::config::resolve(db, t.at.min(3) as i32).await?;
-    request(&key, &payload(t, &model), 290).await
+    request(&key, &payload(t, &model), step_timeout(t).as_secs() - 10).await
 }
 pub async fn request(key: &str, body: &Value, timeout: u64) -> Result<String, String> {
     if key.is_empty() {
@@ -86,11 +124,17 @@ pub async fn request(key: &str, body: &Value, timeout: u64) -> Result<String, St
         };
         return Err(format!("DeepSeek {} · {message}", status.as_u16()));
     }
-    let body = response
-        .json::<Value>()
-        .await
-        .map_err(|_| "DeepSeek 响应格式异常")?;
-    parse(&body)
+    let result = response.json::<Value>().await.map_err(|e| {
+        if e.is_timeout() {
+            "DeepSeek 响应超时"
+        } else {
+            "DeepSeek 响应格式异常"
+        }
+    })?;
+    parse(
+        &result,
+        body["max_tokens"].as_u64().ok_or("缺少输出长度配置")?,
+    )
 }
 
 #[cfg(test)]
@@ -106,6 +150,7 @@ mod tests {
             t.at = at;
             let body = payload(&t, "deepseek-v4-pro");
             assert_eq!(body["model"], "deepseek-v4-pro");
+            assert_eq!(body["max_tokens"], if at < 3 { 2048 } else { 32768 });
             assert!(
                 body["messages"][1]["content"]
                     .as_str()
@@ -116,12 +161,52 @@ mod tests {
         }
     }
     #[test]
+    fn large_page_retry() {
+        let mut t = Task {
+            at: 6,
+            steps: vec!["开发".into(); 7],
+            status: "running".into(),
+            html: format!("<html>{}</html>", "x".repeat(46480 - 13)),
+            ..Default::default()
+        };
+        let previous = t.html.clone();
+        let request = payload(&t, "deepseek-flash");
+        assert_eq!(request["max_tokens"], 65536);
+        assert_eq!(step_timeout(&t).as_secs(), 900);
+        let mut response = json!({"choices":[{"finish_reason":"length","message":{"content":"<html>partial"}}],"usage":{"completion_tokens":65536}});
+        let error = parse(&response, 65536)
+            .and_then(|text| t.advance(&text))
+            .unwrap_err();
+        assert!(error.contains("65536"));
+        assert_eq!(t.at, 6);
+        assert_eq!(t.html, previous);
+        response["choices"][0]["finish_reason"] = json!("stop");
+        response["choices"][0]["message"]["content"] =
+            json!(previous.replace("</html>", "updated</html>"));
+        t.advance(&parse(&response, 65536).unwrap()).unwrap();
+        assert!(t.html.ends_with("updated</html>"));
+        assert_eq!(t.status, "done");
+    }
+    #[test]
     fn response_validation() {
+        for reason in [
+            "length",
+            "content_filter",
+            "insufficient_system_resource",
+            "aborted",
+            "tool_calls",
+        ] {
+            let response =
+                json!({"choices":[{"finish_reason":reason,"message":{"content":"partial"}}]});
+            assert!(parse(&response, 2048).unwrap_err().contains(reason));
+        }
         assert!(
-            parse(&json!({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}))
-                .is_err()
+            parse(&json!({}), 2048)
+                .unwrap_err()
+                .contains("finish_reason")
         );
-        assert!(parse(&json!({})).is_err());
-        assert_eq!(parse(&json!({"choices":[{"finish_reason":"stop","message":{"content":"```json\n[1]\n```"}}]})).unwrap(),"[1]");
+        let normal =
+            json!({"choices":[{"finish_reason":"stop","message":{"content":"```json\n[1]\n```"}}]});
+        assert_eq!(parse(&normal, 2048).unwrap(), "[1]");
     }
 }
