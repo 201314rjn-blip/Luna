@@ -446,6 +446,15 @@ try {
   assert.equal(chat.chat.length, 2);
   assert.equal(chat.chat[1].agent, 4);
   assert.equal(await b.locator(".messages .speaker").innerText(), "Luna 管家");
+  await talk("天气如何", "你想查哪个城市的天气？");
+  if (process.env.LUNA_ONLINE_TEST === "1") {
+    await talk("上海天气", "已获取上海天气预报。");
+    assert.match(
+      await b.locator(".lookupSources a").getAttribute("href"),
+      /^https:\/\/api\.open-meteo\.com\/v1\/forecast\?/,
+    );
+    assert.equal((await list(b))[0].is_task, false);
+  }
   assert.deepEqual(chat.logs, []);
   assert.deepEqual(chat.steps, []);
   assert.equal(
