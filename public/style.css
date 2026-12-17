@@ -2150,3 +2150,285 @@ dialog #applyThread.danger {
     height: 0;
   }
 }
+/* Progress uses the same task state for the conversation and its overview. */
+.conversation .workspace.withProgress {
+  grid-template-columns: minmax(0, 1fr) clamp(338px, 28vw, 430px);
+}
+.conversation .progress {
+  --purple: var(--chatBlue);
+}
+.progress .overview {
+  padding: 14px 17px 0;
+}
+.progress .linkedModule {
+  margin: 0 0 9px;
+}
+.stageBox,
+.progressBrief {
+  --ink: #355cce;
+  --tint: #f1f5ff;
+  --stroke: #dae4ff;
+}
+.state-failed {
+  --ink: #be3444;
+  --tint: #fff4f4;
+  --stroke: #ffd4d4;
+}
+.state-waiting {
+  --ink: #986013;
+  --tint: #fffaed;
+  --stroke: #f6e6bb;
+}
+.state-done {
+  --ink: #087962;
+  --tint: #edfaf5;
+  --stroke: #c7eee2;
+}
+.stageBox {
+  border-radius: 14px;
+  padding: 14px 15px;
+  background: var(--tint);
+  border: 1px solid var(--stroke);
+}
+.stageTitle,
+.stageOwner,
+.progressBrief,
+.briefLink,
+.step em,
+.step .owner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stageTitle {
+  justify-content: space-between;
+  color: var(--ink);
+}
+.stageTitle span,
+.stageCount,
+.stageOwner {
+  font-size: 12px;
+}
+.stageNow {
+  margin-top: 8px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  max-height: 4.7em;
+  overflow: auto;
+}
+.stageOwner,
+.stageCount {
+  margin-top: 6px;
+  color: #636c81;
+}
+.stageBox .meter {
+  margin: 11px 0 0;
+  background: #fff;
+  height: 6px;
+}
+.stageBox .meter div {
+  background: var(--ink);
+}
+.conversation .progress .scroll {
+  padding: 14px 17px 20px;
+}
+.planRows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.planLabel {
+  font-weight: 600;
+  margin: 4px 0 8px;
+}
+.planRows .step {
+  gap: 10px;
+  padding: 11px 10px;
+  align-items: flex-start;
+}
+.planRows .stepText {
+  flex: 1;
+  min-width: 0;
+}
+.planRows .step .owner {
+  height: 23px;
+  margin-top: 3px;
+}
+.planRows .step em {
+  gap: 2px;
+}
+.planRows .step em svg {
+  width: 14px;
+  stroke-width: 2.5;
+}
+.planRows li:not(:last-child) .step:before {
+  content: "";
+  position: absolute;
+  top: 35px;
+  bottom: -10px;
+  left: 21px;
+  border-left: 1px solid #e0e4ec;
+}
+.planRows .step.past:before {
+  border-color: #a1dccb;
+}
+.planRows .current {
+  background: #eef4ff;
+  color: #355cce;
+}
+.planRows .current .num {
+  box-shadow: none;
+  background: var(--chatBlue);
+}
+.planRows .current em {
+  padding: 3px 6px;
+  color: inherit;
+  background: #fff;
+}
+.planRows .current.failed {
+  color: #be3444;
+  background: #fff1f3;
+}
+.planRows .current.waiting {
+  color: #986013;
+  background: #fff8e8;
+}
+.planRows .current strong {
+  color: inherit;
+}
+.planRows .current.failed .num {
+  background: #be3444;
+}
+.planRows .current.waiting .num {
+  background: #a87623;
+}
+.handoffs,
+.notPlanned {
+  border-top: 1px solid var(--line);
+  margin-top: 15px;
+  padding-top: 14px;
+  font-size: 13px;
+  color: #6e778a;
+}
+.handoffs summary {
+  cursor: pointer;
+  user-select: none;
+}
+.handoffs summary span {
+  float: right;
+  color: #108169;
+}
+.handoffs[open] summary {
+  margin-bottom: 6px;
+}
+.progressBrief {
+  margin: 8px auto 16px;
+  max-width: 760px;
+  width: calc(100% - 32px);
+  border-radius: 13px;
+  background: var(--tint);
+  border: 1px solid var(--stroke);
+  padding: 12px 14px;
+  text-align: left;
+  gap: 10px;
+  color: var(--ink);
+}
+.progressBrief:hover {
+  border-color: var(--ink);
+}
+.briefText {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 3px;
+  font-size: 13px;
+}
+.briefText strong,
+.briefText b {
+  color: #232b43;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.briefText b {
+  font-weight: 400;
+  font-size: 13px;
+}
+.briefLink {
+  font-size: 12px;
+  flex: none;
+  gap: 0;
+}
+.briefLink svg {
+  width: 15px;
+}
+.lastPlans {
+  width: 100%;
+  max-width: 760px;
+  margin-top: 22px;
+  color: #727a90;
+  font-size: 13px;
+  max-height: 25vh;
+  overflow: auto;
+  flex: none;
+}
+.lastPlans .progressBrief {
+  margin: 7px 0 0;
+  width: 100%;
+}
+.startChat:has(.lastPlans) {
+  padding-bottom: 4vh;
+}
+@media (max-width: 1000px) {
+  .conversation .workspace .messages .progress {
+    position: static;
+    width: 100%;
+    box-shadow: none;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    margin-top: 12px;
+  }
+  .conversation .messages .progress .scroll {
+    overflow: visible;
+    padding: 12px;
+  }
+  .messages .progress .overview {
+    padding: 10px 12px 0;
+  }
+  .messages .progress h2 {
+    height: 46px;
+  }
+  .messages .planRows .step {
+    padding-block: 7px;
+  }
+  .messages .planRows li:not(:last-child) .step:before {
+    top: 31px;
+    bottom: -6px;
+  }
+}
+@media (max-width: 520px) {
+  .progressBrief {
+    padding: 9px;
+    gap: 6px;
+  }
+  .progressBrief > .robot {
+    display: none;
+  }
+  .briefText span {
+    font-size: 12px;
+  }
+  .progressBrief .briefText b {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .conversation .workspace .messages .progress h2 {
+    font-size: 14px;
+    padding-inline: 10px;
+    gap: 4px;
+  }
+  .messages .progress h2 > svg {
+    display: none;
+  }
+}
