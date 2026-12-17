@@ -17,9 +17,9 @@ pub async fn business_context(db: &Client, me: &Member, id: i32) -> Api<Value> {
 pub async fn catalog(db: &Client, me: &Member) -> Api<Value> {
     let row = db
         .query_one(
-            "SELECT coalesce(json_agg(row_data ORDER BY kind, id=-2, id),'[]') FROM (
+            "SELECT coalesce(json_agg(row_data ORDER BY kind, id<0, abs(id)),'[]') FROM (
               SELECT m.*,coalesce((SELECT json_agg(json_build_object(
-                 'id',r.task_id,'label',r.label,'version',r.version)
+                 'id',r.task_id,'label',r.label,'version',r.version,'build',r.active_id,'digest',r.digest)
                  ORDER BY r.released_at DESC,r.task_id DESC)
                  FROM active_module_releases r WHERE r.module_id=m.id),'[]') AS releases
               FROM modules m

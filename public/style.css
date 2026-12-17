@@ -2665,6 +2665,49 @@ dialog #applyThread.danger {
   flex: 1 1 280px;
   min-width: 0;
 }
+.buildSummary, .warehouseIntro, .upgradeHint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  align-items: center;
+  font-size: 13px;
+}
+.warehouseIntro, .upgradeHint {
+  background: #efedff;
+  color: #5542c1;
+  padding: 12px 16px;
+  border-radius: 12px;
+}
+.warehouseIntro svg { width: 18px; }
+.upgradeHint { margin: 8px; }
+.upgradeHint button { margin-left: auto; }
+.buildSummary { margin: 10px 0 6px; }
+.buildSummary strong { color: #4e3cc5; }
+.buildSummary span {
+  padding: 4px 8px;
+  background: #eeecff;
+  color: #5841c3;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.buildSummary .livePin { color: #097565; background:#def7ef; }
+.buildGroup { padding: 18px; margin-top: 16px; overflow-wrap: anywhere; }
+.buildGroup h2 { font-size: 15px; margin-bottom: 12px; }
+.buildItem { border-top: 1px solid #eceef7; padding: 6px 0 12px; }
+.buildItem:last-child { padding-bottom: 0; }
+.buildItem p, .buildItem code, .buildSummary code { color: #64708a; font-size: 12px; }
+.buildItem code { display: block; margin: 8px 0 12px; overflow-wrap: anywhere; }
+.releaseRow .releaseActions { max-width: 390px; }
+dialog:has(#runtimePreview) { width: min(1100px,95vw); padding: 20px; }
+#runtimeStatus { font-size: 14px; padding: 12px 0; }
+#runtimePreview iframe {
+  display:block;
+  width: 100%;
+  height: min(60dvh,680px);
+  border: 1px solid #e7e8f1;
+  border-radius: 10px;
+}
+#runtimePreview .actions { margin-top: 12px; }
 .releaseMeta > button {
   max-width: 100%;
   white-space: normal;

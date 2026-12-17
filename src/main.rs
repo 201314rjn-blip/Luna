@@ -23,6 +23,7 @@ mod deepseek;
 mod modules;
 mod network;
 mod release;
+mod versions;
 use deepseek::model;
 use release::Op;
 use tokio_postgres::{Client, NoTls};
@@ -59,6 +60,16 @@ struct Task {
     feature_name: String,
     published: bool,
     #[serde(default)]
+    feature: Option<i64>,
+    #[serde(default)]
+    build: Option<versions::Build>,
+    #[serde(default)]
+    verified: Option<String>,
+    #[serde(default)]
+    qa_digest: Option<String>,
+    #[serde(default)]
+    legacy_live: bool,
+    #[serde(default)]
     git: release::Version,
     #[serde(default)]
     gate: Option<release::Gate>,
@@ -70,6 +81,9 @@ struct Task {
     module_context: Option<Value>,
 }
 impl Task {
+    fn feature_id(&self) -> i64 {
+        self.feature.unwrap_or(self.id)
+    }
     fn log(&mut self, msg: &str) {
         self.logs
             .push(json!({"time":now(),"text":msg,"role":self.at.min(3)}))
@@ -215,16 +229,26 @@ impl Task {
     }
 }
 async fn save(db: &Client, owner: i32, t: &mut Task) -> Api<()> {
+    save_action(db, owner, t, "").await
+}
+async fn save_action(db: &Client, owner: i32, t: &mut Task, op: &str) -> Api<()> {
     let old = t.rev;
     t.rev += 1;
     let update = "UPDATE tasks t SET body=$1,rev=rev+1 FROM conversations c WHERE t.id=$2 AND t.rev=$3 AND t.conversation_id=c.id AND c.owner_id=$4 AND c.deleted_at IS NULL";
     // A new official version and the publisher's task must become visible together.
-    let sql = if t.published && t.gate.is_some() {
+    let sql = if op == "beta_pin" {
         format!(
             "WITH saved AS ({update} RETURNING t.id,t.body)
-        INSERT INTO module_releases(module_id,task_id,version)
-        SELECT (body->>'module_id')::int,id,body#>>'{{git,merged}}' FROM saved
-        ON CONFLICT(task_id) DO UPDATE SET module_id=excluded.module_id,
+        INSERT INTO beta_pins(feature_id,task_id)
+        SELECT coalesce((body->>'feature')::bigint,id),id FROM saved
+        ON CONFLICT(feature_id) DO UPDATE SET task_id=excluded.task_id,ticket=excluded.ticket"
+        )
+    } else if matches!(op, "publish" | "rollback") && t.published && t.gate.is_some() {
+        format!(
+            "WITH saved AS ({update} RETURNING t.id,t.body)
+        INSERT INTO module_releases(module_id,task_id,active_id,version)
+        SELECT (body->>'module_id')::int,coalesce((body->>'feature')::bigint,id),id,body#>>'{{git,merged}}' FROM saved
+        ON CONFLICT(task_id) DO UPDATE SET module_id=excluded.module_id,active_id=excluded.active_id,
         version=excluded.version,released_at=clock_timestamp()"
         )
     } else {
@@ -263,11 +287,13 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
             .await
             .map_err(|e| e.1)?;
         t.feature_name = release::feature_name(t.id, &t.html);
+        versions::build(t).await.map_err(|e| e.1)?;
         t.status = "done".into();
         t.say(
             false,
             &format!(
-                "**网页可以预览了**\n请在 BETA 平台按验收条件测试，确认通过后再到发布平台合并。\n\n分支 `{}` · 提交 `{}`",
+                "**版本 v{} 已入库**\n请在 BETA 平台指定并加载该版本，确认运行版本后进行质量测试。\n\n分支 `{}` · 提交 `{}`",
+                t.id,
                 t.git.branch,
                 &t.git.commit[..8]
             ),
@@ -302,6 +328,9 @@ struct Action {
     rev: i32,
     #[serde(alias = "moduleId")]
     module_id: Option<i32>,
+    new_version: Option<bool>,
+    ticket: Option<String>,
+    expected_live: Option<i64>,
 }
 async fn action(
     State(db): State<Db>,
@@ -309,8 +338,8 @@ async fn action(
     Json(a): Json<Action>,
 ) -> Api<Json<i64>> {
     let permission = match a.op.as_str() {
-        "publish" | "withdraw" => 4,
-        "beta_pass" | "beta_fail" => 6,
+        "publish" | "rollback" | "withdraw" => 4,
+        "beta_pin" | "beta_verified" | "beta_pass" | "beta_fail" => 6,
         _ => 0,
     };
     me.check(permission)?;
@@ -346,13 +375,31 @@ async fn action(
             if m.is_empty() || m.len() > 12000 {
                 return Err(err("需求不能为空或超过 12000 字节"));
             }
+            let upgrade = a.new_version.unwrap_or(false);
+            if upgrade && (t.status != "done" || t.module_id.is_none()) {
+                return Err(err("请从已关联业务模块的完成版本发起升级"));
+            }
+            if (upgrade || (t.feature.is_some() && t.status != "done"))
+                && t.module_id != a.module_id
+            {
+                return Err(err("同一功能的新版本不能切换模块"));
+            }
             if t.status == "done" || !t.git.branch.is_empty() {
+                let feature = if t.status == "done" {
+                    upgrade.then(|| t.feature_id())
+                } else {
+                    t.feature
+                };
+                if upgrade {
+                    versions::verify(&t).await?;
+                }
                 let next = db
                     .query_one("SELECT nextval('task_ids')", &[])
                     .await
                     .map_err(err)?
                     .get(0);
                 t = t.follow_up(next);
+                t.feature = feature;
             }
             t.module_id = a.module_id;
             t.ask(m)
@@ -362,9 +409,30 @@ async fn action(
             t.status = "running".into();
             t.log("重新执行")
         }
+        "beta_pin" if t.status == "done" => {
+            versions::verify(&t).await?;
+            t.verified = None;
+            t.log(&format!("BETA Pin → v{}，等待加载校验", t.id));
+        }
+        "beta_verified" if t.status == "done" => {
+            let ticket = versions::ticket(&db, &t).await?;
+            if a.ticket.as_deref() != Some(ticket.as_str()) {
+                return Err(err("加载凭证失效，请重新加载 BETA"));
+            }
+            versions::verify(&t).await?;
+            t.verified = Some(versions::hash(&t)?.to_owned());
+            t.log(&format!("BETA 已加载 v{}，产物校验通过", t.id));
+        }
         "beta_pass" | "beta_fail"
-            if t.status == "done" && !t.published && t.git.merged.is_empty() =>
+            if t.status == "done"
+                && !t.published
+                && (t.git.merged.is_empty() || t.qa_digest.is_none()) =>
         {
+            versions::ticket(&db, &t).await?;
+            versions::verify(&t).await?;
+            if t.verified.as_deref() != Some(versions::hash(&t)?) {
+                return Err(err("请先加载并验证 BETA 运行版本"));
+            }
             let op = if a.op == "beta_pass" {
                 Op::Pass
             } else {
@@ -372,8 +440,34 @@ async fn action(
             };
             t.gate = None;
             release::apply(&db, me.id, &mut t, op).await?;
+            t.qa_digest = if a.op == "beta_pass" {
+                t.verified.clone()
+            } else {
+                t.verified = None;
+                None
+            };
         }
-        "publish" if t.status == "done" && !t.published => {
+        "publish" | "rollback" if t.status == "done" => {
+            let live = versions::current(&db, &t).await?;
+            if live != a.expected_live || live == Some(t.id) {
+                return Err(err("正式版已变化，请刷新后确认当前版本"));
+            }
+            if a.op == "rollback" && t.git.merged.is_empty() {
+                return Err(err("只能回滚到曾经发布过的版本"));
+            }
+            if a.op == "publish" && t.published {
+                return Err(err("请通过历史版本切换正式 Pin"));
+            }
+            versions::verify(&t).await?;
+            if t.qa_digest.as_deref() != Some(versions::hash(&t)?) {
+                return Err(err("版本尚未通过质量测试"));
+            }
+            if t.git.merged.is_empty() {
+                versions::ticket(&db, &t).await?;
+                if t.verified != t.qa_digest {
+                    return Err(err("请重新加载并验证 BETA 版本"));
+                }
+            }
             if let Some(module) = a.module_id {
                 if t.module_id.is_some_and(|id| id != module) {
                     return Err(err("不能更改已关联的业务模块"));
@@ -381,11 +475,24 @@ async fn action(
                 t.module_id = Some(module);
             }
             release::publish(&db, &me, &mut t).await?;
+            let from = live
+                .map(|n| format!("v{n}"))
+                .unwrap_or_else(|| "未上线".into());
+            t.log(&format!(
+                "{} · 正式 Pin {} → v{}",
+                if a.op == "rollback" {
+                    "历史版本切换"
+                } else {
+                    "发布"
+                },
+                from,
+                t.id
+            ));
         }
         "withdraw" if t.status == "done" && t.published => {
             t.published = false;
             t.gate = None;
-            t.log("已撤回发布")
+            t.log(&format!("已撤回 v{} 发布", t.id))
         }
         _ => return Err(err("当前状态不支持此操作")),
     }
@@ -408,7 +515,7 @@ async fn action(
             return Err(conversations::missing());
         }
     } else {
-        save(&db, me.id, &mut t).await?
+        save_action(&db, me.id, &mut t, &a.op).await?
     }
     let id = t.id;
     if t.status == "running" {
@@ -417,19 +524,17 @@ async fn action(
     Ok(Json(id))
 }
 async fn list(State(db): State<Db>, Extension(me): Extension<Member>) -> Api<Json<Vec<Value>>> {
-    if me
-        .platforms
-        .iter()
-        .all(|p| *p == components::ID || *p == 3 || *p >= 7)
-    {
+    if me.platforms.iter().all(|p| *p < 0 || *p == 3 || *p >= 7) {
         return Err((StatusCode::FORBIDDEN, "无权访问任务".into()));
     }
     Ok(Json(
         db.query(
             "SELECT (t.body-'html') || jsonb_build_object(
- 'conversation',c.id,'editRev',c.revision,'title',coalesce(c.custom_title,t.body->>'title'),
+ 'beta_pin',p.task_id,'live_pin',r.active_id,'conversation',c.id,'editRev',c.revision,'title',coalesce(c.custom_title,t.body->>'title'),
  'pinned',extract(epoch FROM c.pinned_at))
  FROM tasks t JOIN conversations c ON t.conversation_id=c.id
+ LEFT JOIN beta_pins p ON p.feature_id=coalesce((t.body->>'feature')::bigint,t.id)
+ LEFT JOIN active_module_releases r ON r.task_id=coalesce((t.body->>'feature')::bigint,t.id)
  WHERE c.owner_id=$1 AND c.deleted_at IS NULL ORDER BY t.id DESC",
             &[&me.id],
         )
@@ -472,6 +577,30 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
 #[derive(Deserialize)]
 struct PageQuery {
     feature: Option<i64>,
+    runtime: Option<bool>,
+}
+async fn artifact_page(
+    id: i64,
+    digest: &str,
+    embed: bool,
+    ticket: Option<String>,
+) -> Api<Response> {
+    let html = versions::read(digest).await?;
+    let mut r = Html(html).into_response();
+    let h = r.headers_mut();
+    h.insert("x-luna-build", id.into());
+    h.insert("x-luna-sha256", digest.parse().map_err(err)?);
+    if let Some(token) = ticket {
+        h.insert("x-luna-ticket", token.parse().map_err(err)?);
+    }
+    let ancestors = if embed {
+        h.insert(header::X_FRAME_OPTIONS, "SAMEORIGIN".parse().unwrap());
+        "'self'"
+    } else {
+        "'none'"
+    };
+    h.insert(header::CONTENT_SECURITY_POLICY,format!("sandbox allow-scripts; frame-ancestors {ancestors}; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'").parse().unwrap());
+    Ok(r)
 }
 async fn page(
     State(db): State<Db>,
@@ -482,16 +611,20 @@ async fn page(
     if mode == "business" {
         let module = i32::try_from(id).map_err(|_| err("业务模块不存在"))?;
         modules::business_context(&db, &me, module).await?;
-        let row=db.query_opt("SELECT t.body->>'html' FROM active_module_releases r JOIN tasks t ON t.id=r.task_id WHERE r.module_id=$1 AND ($2::bigint IS NULL OR r.task_id=$2) ORDER BY r.released_at DESC,r.task_id DESC LIMIT 1",&[&module,&query.feature]).await.map_err(err)?.ok_or_else(||(StatusCode::NOT_FOUND,"该功能未发布或已撤回".into()))?;
-        let html: String = row.get(0);
-        return Ok(([(header::X_FRAME_OPTIONS,"SAMEORIGIN"),(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'")],Html(html)).into_response());
+        let row=db.query_opt("SELECT active_id,digest FROM active_module_releases WHERE module_id=$1 AND ($2::bigint IS NULL OR task_id=$2) ORDER BY released_at DESC,task_id DESC LIMIT 1",&[&module,&query.feature]).await.map_err(err)?.ok_or_else(||(StatusCode::NOT_FOUND,"该功能未发布或已撤回".into()))?;
+        return artifact_page(row.get(0), row.try_get(1).map_err(err)?, true, None).await;
     }
     me.check(if mode == "beta" { 6 } else { 4 })?;
     let t = load(&db, me.id, id).await?;
     if t.status != "done" || !(mode == "beta" || mode == "live" && t.published) {
         return Err(err("网页未开放"));
     }
-    Ok(([(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'")],Html(t.html)).into_response())
+    let ticket = if mode == "beta" && query.runtime == Some(true) {
+        Some(versions::ticket(&db, &t).await?)
+    } else {
+        None
+    };
+    artifact_page(t.id, versions::hash(&t)?, false, ticket).await
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -520,6 +653,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     auth::init(&client).await?;
     conversations::init(&client).await?;
     release::backfill_names(&client).await?;
+    versions::migrate(&client).await?;
     let db = Arc::new(client);
     let mut app = Router::new()
         .route("/api/models", get(config::list).post(config::save))
@@ -532,11 +666,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/tasks", get(list).post(action))
         .route("/api/components", get(components::list))
+        .route("/api/versions", get(versions::warehouse))
+        .route("/api/versions/{id}/verify", get(versions::check_build))
         .route("/{mode}/{id}", get(page));
     for (url, file, mime) in [
         ("/", "public/index.html", "text/html; charset=utf-8"),
         ("/style.css", "public/style.css", "text/css"),
         ("/app.js", "public/app.js", "text/javascript"),
+        ("/versions.js", "public/versions.js", "text/javascript"),
         ("/admin.js", "public/admin.js", "text/javascript"),
         ("/team.jpg", "public/team.jpg", "image/jpeg"),
     ] {
@@ -706,6 +843,26 @@ async fn legacy_migration() {
         INSERT INTO module_releases(module_id,task_id,version) VALUES (7,7,'old')").await.unwrap();
     conversations::init(&db).await.unwrap();
     conversations::init(&db).await.unwrap();
+    let old = json!({"module_id":7,"published":true,"status":"done","html":"<html>legacy</html>",
+        "git":{"merged":"old","rejected":false,"commit":"abc","approved":"abc"},
+        "gate":{"module_id":7,"commit":"abc"}});
+    db.execute("UPDATE tasks SET body=$1 WHERE id=7", &[&old])
+        .await
+        .unwrap();
+    versions::migrate(&db).await.unwrap();
+    versions::migrate(&db).await.unwrap();
+    let digest: String = db
+        .query_one(
+            "SELECT digest FROM active_module_releases WHERE task_id=7 AND active_id=7",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        versions::read(&digest).await.unwrap(),
+        "<html>legacy</html>"
+    );
     db.execute(
         "INSERT INTO module_releases(module_id,task_id,version) VALUES (7,8,'new')",
         &[],

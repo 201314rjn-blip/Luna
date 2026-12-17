@@ -148,7 +148,7 @@ try {
   );
   assert.equal(await api(p, "/api/modules", { ...data, roles: [-1] }), 400);
   await tab("modules");
-  assert.equal(await p.locator(".builtIn").count(), 8);
+  assert.equal(await p.locator(".builtIn").count(), 9);
   await p.click("[data-manage=new_module]");
   await p.fill("#moduleName", mod);
   await p.fill("#moduleDesc", data.description);
@@ -171,6 +171,7 @@ try {
   await q.waitForSelector('nav [data-nav="2"]');
   assert.equal(await q.locator("nav button").count(), 2);
   assert.equal(await api(q, "/api/components"), 403);
+  assert.equal(await api(q, "/api/versions"), 403);
   assert.equal(await api(q, "/api/modules", data), 403);
   await q.locator("nav button").filter({ hasText: mod }).click();
   assert.equal(await q.innerText(".businessPage p"), data.description);
