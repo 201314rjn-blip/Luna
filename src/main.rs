@@ -20,7 +20,9 @@ mod config;
 mod conversations;
 mod deepseek;
 mod modules;
+mod release;
 use deepseek::model;
+use release::Op;
 use tokio_postgres::{Client, NoTls};
 
 type Db = Arc<Client>;
@@ -52,6 +54,8 @@ struct Task {
     error: String,
     html: String,
     published: bool,
+    #[serde(default)]
+    git: release::Version,
     #[serde(default)]
     previous: Option<i64>,
     #[serde(default)]
@@ -167,7 +171,6 @@ impl Task {
                     self.steps.len() - 3
                 ),
             );
-            self.say(false, "请在 BETA 平台预览成果，看看是否符合需求。")
         }
         Ok(())
     }
@@ -226,13 +229,43 @@ async fn save(db: &Client, owner: i32, t: &mut Task) -> Api<()> {
     }
     Ok(())
 }
+async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
+    if t.at >= 3 && t.git.branch.is_empty() {
+        release::apply(db, owner, t, Op::Start)
+            .await
+            .map_err(|e| e.1)?;
+        save(db, owner, t).await.map_err(|e| e.1)?;
+    }
+    if t.at < t.steps.len() {
+        let reply = tokio::time::timeout(deepseek::step_timeout(t), model(db, t))
+            .await
+            .map_err(|_| "执行超时")??;
+        t.advance(&reply)?;
+        if t.status == "done" {
+            // Persist the exact candidate before touching the ref. Retry only Git after a crash.
+            t.status = "running".into();
+            save(db, owner, t).await.map_err(|e| e.1)?;
+        }
+    }
+    if t.at == t.steps.len() {
+        release::apply(db, owner, t, Op::Commit)
+            .await
+            .map_err(|e| e.1)?;
+        t.status = "done".into();
+        t.say(
+            false,
+            &format!(
+                "已提交到 {}（{}）。请在 BETA 平台预览并登记测试结果。",
+                t.git.branch,
+                &t.git.commit[..8]
+            ),
+        );
+    }
+    Ok(())
+}
 async fn run(db: Db, owner: i32, mut t: Task) {
     while t.status == "running" {
-        let result = tokio::time::timeout(deepseek::step_timeout(&t), model(&db, &t))
-            .await
-            .unwrap_or_else(|_| Err("执行超时".into()))
-            .and_then(|s| t.advance(&s));
-        if let Err(e) = result {
+        if let Err(e) = step(&db, owner, &mut t).await {
             t.error = e;
             t.status = "failed".into();
             t.log("执行失败")
@@ -263,11 +296,17 @@ async fn action(
     Extension(me): Extension<Member>,
     Json(a): Json<Action>,
 ) -> Api<Json<i64>> {
-    me.check(if matches!(a.op.as_str(), "publish" | "withdraw") {
-        4
+    let permission = match a.op.as_str() {
+        "publish" | "withdraw" => 4,
+        "beta_pass" | "beta_fail" => 6,
+        _ => 0,
+    };
+    me.check(permission)?;
+    let _guard = if permission != 0 {
+        Some(release::DECISIONS.lock().await)
     } else {
-        0
-    })?;
+        None
+    };
     if a.module_id.is_some() && a.op != "ask" {
         return Err(err("仅发送消息时可以选择业务模块"));
     }
@@ -295,7 +334,7 @@ async fn action(
             if m.is_empty() || m.len() > 12000 {
                 return Err(err("需求不能为空或超过 12000 字节"));
             }
-            if t.status == "done" {
+            if t.status == "done" || !t.git.branch.is_empty() {
                 let next = db
                     .query_one("SELECT nextval('task_ids')", &[])
                     .await
@@ -311,13 +350,29 @@ async fn action(
             t.status = "running".into();
             t.log("重新执行")
         }
-        "publish" | "withdraw" if t.status == "done" => {
-            t.published = a.op == "publish";
-            t.log(if t.published {
-                "已发布至本机"
+        "beta_pass" | "beta_fail"
+            if t.status == "done" && !t.published && t.git.merged.is_empty() =>
+        {
+            let op = if a.op == "beta_pass" {
+                Op::Pass
             } else {
-                "已撤回发布"
-            })
+                Op::Fail
+            };
+            release::apply(&db, me.id, &mut t, op).await?;
+        }
+        "publish" if t.status == "done" && !t.published => {
+            if t.git.approved.is_empty() || t.git.approved != t.git.commit || t.git.rejected {
+                return Err(err("请先在 BETA 平台测试通过当前提交"));
+            }
+            if t.git.merged.is_empty() {
+                release::apply(&db, me.id, &mut t, Op::Publish).await?;
+            }
+            t.published = true;
+            t.log("已发布至本机")
+        }
+        "withdraw" if t.status == "done" && t.published => {
+            t.published = false;
+            t.log("已撤回发布")
         }
         _ => return Err(err("当前状态不支持此操作")),
     }

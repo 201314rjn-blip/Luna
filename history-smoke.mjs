@@ -10,7 +10,7 @@ const suffix = randomUUID().slice(0, 7),
   user = "private-" + suffix,
   password = randomUUID();
 for (const p of [a, b]) {
-  p.setDefaultTimeout(7000);
+  p.setDefaultTimeout(15000);
   p.on("pageerror", (e) => errors.push(e.message));
 }
 async function login(p, username, password) {
@@ -137,10 +137,36 @@ try {
     ),
   );
   assert.equal(await b.locator(".thread").count(), 1);
+  const git = versions[0].git;
+  assert.equal(git.branch, "feature/task-" + y);
+  assert.match(git.commit, /^[a-f0-9]{40,64}$/);
+  assert.equal(git.base, versions[1].git.base);
   assert.equal(
     await post(b, "tasks", { op: "publish", id: y, rev: versions[0].rev }),
-    200,
+    400,
   );
+  await b.click('nav [data-nav="6"]');
+  const control = (action) =>
+    b.locator('[data-id="' + y + '"][data-action="' + action + '"]');
+  await control("beta_fail").click();
+  await b.waitForSelector(".review.fail");
+  const rejected = (await list(b))[0];
+  assert.equal(rejected.git.commit, git.commit);
+  assert.equal(
+    await post(b, "tasks", { op: "publish", id: y, rev: rejected.rev }),
+    400,
+  );
+  await b.click('nav [data-nav="4"]');
+  assert.ok(await control("publish").isDisabled());
+  await b.click('nav [data-nav="6"]');
+  await control("beta_pass").click();
+  await b.waitForSelector(".review.pass");
+  assert.equal((await list(b))[0].git.approved, git.commit);
+  await b.click('nav [data-nav="4"]');
+  await control("publish").click();
+  await b.waitForSelector(".review.merged");
+  const published = (await list(b))[0];
+  assert.ok(published.git.merged);
   assert.equal((await b.request.get(base + "/live/" + y)).status(), 200);
   assert.equal((await a.request.get(base + "/live/" + y)).status(), 404);
   assert.equal((await a.request.get(base + "/beta/" + x)).status(), 404);
@@ -158,7 +184,14 @@ try {
       }),
       404,
     );
-  for (const op of ["ask", "retry", "publish", "withdraw"])
+  for (const op of [
+    "ask",
+    "retry",
+    "beta_pass",
+    "beta_fail",
+    "publish",
+    "withdraw",
+  ])
     assert.equal(
       await post(a, "tasks", { op, id: y, msg: "cross", rev: 1 }),
       404,
@@ -170,6 +203,7 @@ try {
   assert.equal(await b.inputValue("#chatModule"), selected);
   await b.selectOption("#chatModule", "");
   await send(b, "取消关联");
+  assert.equal((await list(b))[0].git.base, published.git.merged);
   assert.equal((await list(b))[0].module_id, null);
   await edit("unpin");
   await b.waitForSelector('.dateGroup:text("今天")');
