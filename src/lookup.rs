@@ -17,6 +17,19 @@ pub struct Evidence {
     pub retrieved: u64,
 }
 
+fn valid_term(term: &str) -> bool {
+    if !term.contains('.') {
+        return term
+            .chars()
+            .all(|c| c.is_alphanumeric() || "-+·".contains(c));
+    }
+    // Allow semantic version numbers, not hostnames or IPv4 addresses.
+    let parts: Vec<_> = term.trim_start_matches(['v', 'V']).split('.').collect();
+    (2..=3).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|n| (1..=5).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit()))
+}
 impl Lookup {
     // A model may select a public topic, never a destination or arbitrary context.
     pub fn plan(v: &Value, chat: &[Value]) -> Option<Self> {
@@ -29,24 +42,36 @@ impl Lookup {
         if city && q.is_empty() {
             return Some(Self::Weather(String::new()));
         }
-        let safe = !q.is_empty()
-            && q.chars().count() <= if city { 32 } else { 64 }
-            && q.chars().all(|c| c.is_alphanumeric() || " -+·".contains(c))
-            && !q.to_ascii_lowercase().contains("sk-")
-            && !q.split(|c: char| !c.is_ascii_digit()).any(|x| x.len() >= 7)
-            && q.split_whitespace().all(|term| {
-                latest.contains(term)
-                    || (city
-                        && chat.iter().rev().find_map(|m| m["weather_city"].as_str()) == Some(q))
-            });
-        if !safe {
+        if q.is_empty()
+            || q.chars().count() > if city { 32 } else { 64 }
+            || q.to_ascii_lowercase().contains("sk-")
+            || q.split(|c: char| !c.is_ascii_digit()).any(|x| x.len() >= 7)
+            || !q.split_whitespace().all(valid_term)
+        {
             return None;
         }
-        Some(match plan {
-            Self::Weather(_) => Self::Weather(q.to_owned()),
-            Self::Wiki(_) => Self::Wiki(q.to_owned()),
-            Self::Web(_) => Self::Web(q.to_owned()),
-        })
+        if !city {
+            // DeepSeek often paraphrases one term. Only send literal words from this turn.
+            let terms = q
+                .split_whitespace()
+                .filter(|term| latest.contains(term))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !terms.chars().any(char::is_alphanumeric) {
+                return None;
+            }
+            return Some(if matches!(plan, Self::Web(_)) {
+                Self::Web(terms)
+            } else {
+                Self::Wiki(terms)
+            });
+        }
+        if !latest.contains(q)
+            && chat.iter().rev().find_map(|m| m["weather_city"].as_str()) != Some(q)
+        {
+            return None;
+        }
+        Some(Self::Weather(q.to_owned()))
     }
     pub async fn fetch(&self) -> Result<Evidence, &'static str> {
         let client = Client::builder()
@@ -307,6 +332,33 @@ mod tests {
         assert!(plan("web", "https://localhost").is_none());
         assert!(plan("weather", "北京").is_none());
         assert!(plan("commands", "月球").is_none());
+    }
+    #[test]
+    fn real_search_queries() {
+        let plan = |q: &str| {
+            Lookup::plan(
+                &json!({"kind":"web","query":q}),
+                &[
+                    json!({"text":"上海博物馆东馆，几点开放、几点停止入馆，周几闭馆？核对官网 Python 3.14.0 127.0.0.1 sk-abc"}),
+                ],
+            )
+        };
+        assert_eq!(
+            plan("上海博物馆东馆 开放时间 停止入馆 闭馆 官网"),
+            Some(Lookup::Web("上海博物馆东馆 停止入馆 闭馆 官网".into()))
+        );
+        assert_eq!(
+            plan("Python 3.14.0"),
+            Some(Lookup::Web("Python 3.14.0".into()))
+        );
+        for unsafe_q in [
+            "Python 127.0.0.1",
+            "sk-abc",
+            "Python example.org",
+            "不存在的内容",
+        ] {
+            assert!(plan(unsafe_q).is_none())
+        }
     }
     #[test]
     fn parse_search_results_and_limits() {
