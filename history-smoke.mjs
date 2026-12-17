@@ -103,10 +103,12 @@ try {
     await b.innerText('.message[aria-label="Luna 副指挥"] .bubble'),
     "测试需求",
   );
-  assert.match(
-    await b.innerText('.message[aria-label="Luna 指挥官"] .bubble'),
-    /1\. 完成测试/,
+  assert.equal(
+    await b.innerText('.message[aria-label="Luna 指挥官"] ol li[value="1"]'),
+    "完成测试",
   );
+  assert.equal(await b.locator(".message.handoff").count(), 3);
+  assert.equal(await b.locator(".reply code").count(), 2);
   assert.equal(await b.inputValue("#chatModule"), selected);
   assert.equal(await b.innerText(".linkedModule"), mod);
   const edit = async (op) => {

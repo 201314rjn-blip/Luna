@@ -461,9 +461,80 @@ function resizeComposer() {
   field.style.height = field.scrollHeight + "px";
   $(".composer .send").disabled = busy || !field.value.trim();
 }
-function speaker(agent) {
+// Format assistant messages only. All model-provided strings remain escaped.
+function inlineReply(text) {
+  return esc(text).replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g, (_, code, bold) =>
+    code !== undefined
+      ? "<code>" + code + "</code>"
+      : "<strong>" + bold + "</strong>",
+  );
+}
+function replyText(text) {
+  const lines = String(text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n");
+  const blocks = [];
+  let list = "",
+    code = null;
+  function endList() {
+    if (list) blocks.push("</" + list + ">");
+    list = "";
+  }
+  function endCode() {
+    blocks.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+    code = null;
+  }
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line.startsWith("```")) {
+      endList();
+      if (code) endCode();
+      else code = [];
+      continue;
+    }
+    if (code) {
+      code.push(raw);
+      continue;
+    }
+    const item = line.match(/^(?:(\d{1,3})[.、)]\s*|[-*•]\s+)(.+)$/);
+    if (item && !/^\d+\.\d/.test(line)) {
+      const type = item[1] ? "ol" : "ul";
+      if (list !== type) {
+        endList();
+        list = type;
+        blocks.push("<" + type + ">");
+      }
+      blocks.push(
+        "<li" +
+          (item[1] ? ' value="' + item[1] + '"' : "") +
+          ">" +
+          inlineReply(item[2]) +
+          "</li>",
+      );
+      continue;
+    }
+    endList();
+    if (!line) continue;
+    const title =
+      line.match(/^#{1,6}\s+(.+)$/) ||
+      line.match(/^\*\*([^*]+)\*\*$/) ||
+      line.match(
+        /^(目标|需求目标|主要功能|功能清单|验收条件|验收标准|开发步骤)[：:]?$/,
+      );
+    blocks.push(
+      title
+        ? "<h4>" + inlineReply(title[1]) + "</h4>"
+        : "<p>" + inlineReply(line) + "</p>",
+    );
+  }
+  endList();
+  if (code) endCode();
+  return blocks.join("");
+}
+
+function speaker(agent, size = 34) {
   return (
-    avatar(agent, 34) +
+    avatar(agent, size) +
     '<strong class="speaker">Luna ' +
     roles[agent] +
     "</strong>"
@@ -473,16 +544,16 @@ function activeSpeaker(t) {
   if (!["running", "failed"].includes(t.status)) return "";
   const agent = Math.min(t.at, 3);
   if (t.at === t.steps.length)
-    return `<div class="message liveAgent">${speaker(3)}<div class="bubble">${t.status === "failed" ? "提交失败，重试只会保存源码，不重复生成。" : "正在提交源码…"}</div></div>`;
+    return `<div class="message liveAgent">${speaker(3)}<div class="bubble">${t.status === "failed" ? "源码已保存，Git 提交未完成。重试时无需重新生成网页。" : "正在提交源码…"}</div></div>`;
   const work = [
-    "我正在确认你的需求…",
-    "我正在整理对话中的需求和验收条件…",
-    "我正在安排开发顺序，拆分具体步骤…",
-    progressOf(t).headline + "。我正在处理「" + t.steps[t.at] + "」。",
+    "正在阅读你的消息…",
+    "正在整理功能和验收条件…",
+    "正在拆分开发步骤…",
+    progressOf(t).headline + " · " + t.steps[t.at],
   ];
   const line =
     t.status === "failed"
-      ? "「" + t.steps[t.at] + "」未完成，请查看下方错误信息。"
+      ? "「" + t.steps[t.at] + "」未完成。重试会从这一步继续。"
       : work[agent];
   return `<div class="message liveAgent" role="status" aria-label="Luna ${roles[agent]}">${speaker(agent)}<div class="bubble">${esc(line)}</div></div>`;
 }
@@ -496,8 +567,8 @@ function chat(t) {
       (
         m,
         i,
-      ) => `<div class="message ${m.user ? "mine" : ""}" aria-label="${m.user ? "我" : "Luna " + roles[m.agent ?? 0]}">
- ${m.user ? "" : speaker(m.agent ?? 0)}<div class="bubble">${esc(m.text)}</div>
+      ) => `<div class="message ${m.user ? "mine" : m.agent === 0 ? "handoff" : ""}" aria-label="${m.user ? "我" : "Luna " + roles[m.agent ?? 0]}">
+ ${m.user ? "" : speaker(m.agent ?? 0, m.agent === 0 ? 24 : 34)}<div class="bubble${m.user ? "" : " reply"}">${m.user ? esc(m.text) : replyText(m.text)}</div>
  <div class="options"><button type="button" data-copy="${i}" aria-label="复制消息" title="复制消息">${icon("copy")}</button><time>${time(m.time)}</time></div>
  </div>`,
     )
@@ -1098,21 +1169,22 @@ document.onclick = (e) => {
       const item = tasks.find((t) => t.id === +d.task);
       modal(
         item.title,
-        "<p>" +
-          esc(item.summary || "尚未汇总") +
-          "</p><hr><p>" +
+        '<div class="reply">' +
+          replyText(item.summary || "尚未汇总") +
+          "</div><hr><p>" +
           item.steps
             .map((s, i) => esc(i + 1 + ". " + s + " · Luna " + role(i)))
             .join("<br>") +
           "</p><hr>" +
           item.chat
-            .map(
-              (m) =>
-                "<p>" +
-                (m.user ? "用户" : "总指挥") +
-                " · " +
-                esc(m.text) +
-                "</p>",
+            .map((m) =>
+              m.user
+                ? "<p><strong>用户</strong> · " + esc(m.text) + "</p>"
+                : '<div class="reply"><strong>Luna ' +
+                  roles[m.agent ?? 0] +
+                  "</strong>" +
+                  replyText(m.text) +
+                  "</div>",
             )
             .join(""),
       );
@@ -1121,7 +1193,8 @@ document.onclick = (e) => {
   }
   if (d.task) switchThread(+d.task);
   if (d.action) action(d.action, +(d.id || id));
-  if (b.id === "summary") modal("需求汇总", "<p>" + esc(t.summary) + "</p>");
+  if (b.id === "summary")
+    modal("需求汇总", '<div class="reply">' + replyText(t.summary) + "</div>");
   if (d.step != null) {
     let i = +d.step;
     const n = i < prepCount ? i + 1 : i - prepCount + 1;
