@@ -21,6 +21,8 @@ async function login(page, user, password) {
   await page.fill("#password", password);
   if (await page.isVisible("#confirm")) await page.fill("#confirm", password);
   await page.click("#submit");
+  await page.waitForSelector("#profile");
+  await page.goto(new URL("/workspace", page.url()).href);
   await page.waitForSelector("#logout");
 }
 const api = (page, path, body) =>
@@ -168,6 +170,13 @@ try {
   await confirm();
   await row().waitFor();
   await login(q, name, pwd);
+  await q.goto(base + "/#app/3");
+  await q.waitForSelector('#groups [data-open="2"]');
+  assert.equal(await q.locator("#groups button").count(), 2);
+  assert.equal(await q.locator("#frames iframe, [data-open='3']").count(), 0);
+  await q.locator("#groups button").filter({ hasText: mod }).click();
+  await q.frameLocator("#frames iframe").locator(".businessPage").waitFor();
+  await q.goto(base + "/workspace");
   await q.waitForSelector('nav [data-nav="2"]');
   assert.equal(await q.locator("nav button").count(), 2);
   assert.equal(await api(q, "/api/components"), 403);

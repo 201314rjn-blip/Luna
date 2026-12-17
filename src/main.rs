@@ -796,7 +796,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/versions/{id}/verify", get(versions::check_build))
         .route("/{mode}/{id}", get(page));
     for (url, file, mime) in [
-        ("/", "public/index.html", "text/html; charset=utf-8"),
+        ("/", "public/desktop.html", "text/html; charset=utf-8"),
+        (
+            "/workspace",
+            "public/index.html",
+            "text/html; charset=utf-8",
+        ),
+        ("/desktop.js", "public/desktop.js", "text/javascript"),
+        ("/desktop.css", "public/desktop.css", "text/css"),
         ("/style.css", "public/style.css", "text/css"),
         ("/app.js", "public/app.js", "text/javascript"),
         ("/versions.js", "public/versions.js", "text/javascript"),
@@ -808,7 +815,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             url,
             get(move || async move {
                 (
-                    [(header::CONTENT_TYPE, mime)],
+                    [
+                        (header::CONTENT_TYPE, mime),
+                        (
+                            header::X_FRAME_OPTIONS,
+                            if url == "/workspace" {
+                                "SAMEORIGIN"
+                            } else {
+                                "DENY"
+                            },
+                        ),
+                    ],
                     tokio::fs::read(file).await.unwrap_or_default(),
                 )
             }),

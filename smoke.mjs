@@ -60,6 +60,8 @@ try {
     await page.fill("#password", process.env.LUNA_SMOKE_PASSWORD);
     await page.check("#remember");
     await page.click("#submit");
+    await page.waitForSelector("#profile");
+    await page.goto(new URL("/workspace", page.url()).href);
     await page.waitForSelector('#health:text("本机服务正常")');
     await page.setViewportSize({ width: 717, height: 709 });
     for (const i of [0, 1, 2, 3, 4, 5, 6, -2]) {

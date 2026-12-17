@@ -147,7 +147,7 @@ async function mutate(body, box, button) {
     if (!r.ok)
       throw Error(r.status === 400 ? await r.text() : "操作失败，请刷新后重试");
     if (body.op === "reset" && body.id === me.id) {
-      location.replace("/login");
+      loginAgain();
       return;
     }
     if (box.id === "detail") $("dialog").close();

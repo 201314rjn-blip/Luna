@@ -80,7 +80,7 @@ try {
       );
       assert.ok(await page.isEnabled("#submit"));
     } else {
-      await page.waitForSelector(".composer");
+      await page.waitForSelector("#groups [data-open]");
       assert.ok(
         (await page.context().cookies()).some(
           (c) =>
@@ -89,6 +89,7 @@ try {
             c.expires > Date.now() / 1000,
         ),
       );
+      await page.click("#profile");
       await page.click("#logout");
       await page.waitForURL("**/login");
     }
