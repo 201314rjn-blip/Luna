@@ -55,6 +55,8 @@ struct Task {
     logs: Vec<Value>,
     error: String,
     html: String,
+    #[serde(default)]
+    feature_name: String,
     published: bool,
     #[serde(default)]
     git: release::Version,
@@ -195,7 +197,7 @@ impl Task {
                 self.summary
             ),
             _ => format!(
-                "你是 Luna 技术官。按计划增量开发，保留之前功能。只返回完整独立 HTML 源码，内联 CSS 和 JS，无外部依赖，不访问网络或本地存储。需求 {} 计划 {:?} 当前步骤 {} 上版源码 {}",
+                "你是 Luna 技术官。按计划增量开发，保留之前功能。只返回完整独立 HTML 源码，内联 CSS 和 JS，无外部依赖，不访问网络或本地存储。用 <title> 写本次功能的简短公开名称，供侧栏菜单使用，不含品牌、版本或对话信息。需求 {} 计划 {:?} 当前步骤 {} 上版源码 {}",
                 self.summary,
                 &self.steps[3..],
                 self.steps[self.at],
@@ -260,6 +262,7 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
         release::apply(db, owner, t, Op::Commit)
             .await
             .map_err(|e| e.1)?;
+        t.feature_name = release::feature_name(t.id, &t.html);
         t.status = "done".into();
         t.say(
             false,
@@ -299,7 +302,6 @@ struct Action {
     rev: i32,
     #[serde(alias = "moduleId")]
     module_id: Option<i32>,
-    label: Option<String>,
 }
 async fn action(
     State(db): State<Db>,
@@ -378,7 +380,7 @@ async fn action(
                 }
                 t.module_id = Some(module);
             }
-            release::gate(&db, &me, &mut t, a.op == "publish", a.label.as_deref()).await?;
+            release::gate(&db, &me, &mut t, a.op == "publish").await?;
         }
         "withdraw" if t.status == "done" && t.published => {
             t.published = false;
@@ -461,6 +463,7 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
         t["logs"] = if has(2) { json!([latest]) } else { json!([]) }
     }
     if !has(4) {
+        t["feature_name"] = Value::Null;
         t["published"] = Value::Null;
         t["gate"] = Value::Null;
     }
@@ -516,6 +519,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     config::init(&client).await?;
     auth::init(&client).await?;
     conversations::init(&client).await?;
+    release::backfill_names(&client).await?;
     let db = Arc::new(client);
     let mut app = Router::new()
         .route("/api/models", get(config::list).post(config::save))

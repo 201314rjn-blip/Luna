@@ -45,7 +45,8 @@ END $$;
 CREATE INDEX IF NOT EXISTS module_releases_by_module ON module_releases(module_id,released_at DESC);
 CREATE OR REPLACE VIEW active_module_releases AS
  SELECT r.module_id,r.task_id,r.version,r.released_at,
-   coalesce(nullif(t.body#>>'{gate,label}',''),'功能 #'||r.task_id) AS label
+   coalesce(nullif(nullif(t.body#>>'{gate,label}',''),'功能 #'||r.task_id),
+            nullif(t.body->>'feature_name',''),'功能 #'||r.task_id) AS label
  FROM module_releases r JOIN tasks t ON t.id=r.task_id
  JOIN conversations c ON c.id=t.conversation_id
  WHERE c.deleted_at IS NULL AND t.body->>'status'='done'

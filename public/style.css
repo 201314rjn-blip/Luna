@@ -1599,7 +1599,19 @@ nav .active .moduleTag {
   color: #525c78;
   font-size: 13px;
 }
-.releaseFields :is(select,input) {
+.releaseFields .menuPreview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #525c78;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.menuPreview strong {
+  color: var(--ink);
+}
+.releaseFields select {
   display: block;
   margin-top: 6px;
   width: 100%;

@@ -301,13 +301,21 @@ try {
   await b.click('nav [data-nav="4"]');
   await b.waitForSelector("#target-" + unlinked.id);
   await b.selectOption("#target-" + unlinked.id, selected);
-  await b.fill("#label-" + unlinked.id, "独立功能");
+  assert.equal(await b.locator(".releaseFields input").count(), 0);
+  assert.equal(
+    await b
+      .locator(".releaseRow")
+      .filter({ has: b.locator("#target-" + unlinked.id) })
+      .locator(".menuPreview strong")
+      .innerText(),
+    "测试功能 " + unlinked.id,
+  );
   await b.click('[data-id="' + unlinked.id + '"][data-action="gate"]');
   await b.click('[data-id="' + unlinked.id + '"][data-action="publish"]');
   await b.click('.releaseActions [data-feature="' + unlinked.id + '"]');
   assert.equal(
     await b.innerText('.featureMenu [aria-current="page"]'),
-    "独立功能",
+    "测试功能 " + unlinked.id,
   );
   assert.equal((await a.request.get(feature(y))).status(), 200);
   assert.equal((await a.request.get(feature(unlinked.id))).status(), 200);

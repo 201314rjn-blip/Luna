@@ -84,7 +84,10 @@ pub async fn model(db: &tokio_postgres::Client, t: &Task) -> Result<String, Stri
             0 => json!({"ready":true,"title":t.chat[0]["text"],"reply":"收到"}).to_string(),
             1 => "测试需求".into(),
             2 => json!(["完成测试"]).to_string(),
-            _ => "<html>isolated</html>".into(),
+            _ => format!(
+                "<html><title>测试功能 {} · 本机离线</title><body>isolated</body></html>",
+                t.id
+            ),
         });
     }
     let (model, key, _) = super::config::resolve(db, t.at.min(3) as i32).await?;

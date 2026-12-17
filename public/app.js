@@ -790,7 +790,8 @@ function releaseRow(t) {
     target &&
     t.gate?.commit === v.commit &&
     t.gate.module_id === target.id &&
-    !!t.gate.label;
+    !!t.gate.label &&
+    t.gate.label === t.feature_name;
   const reason = !target
     ? canBind
       ? "请选择业务模块"
@@ -807,7 +808,7 @@ function releaseRow(t) {
   const fields =
     page === 4 && !t.published && pass && (target || canBind)
       ? `<div class="releaseFields">${canBind ? `<label>发布到<select id="target-${t.id}"><option value="">请选择业务模块</option>${options.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select></label>` : ""}
-     <label>菜单名称（公开）<input maxlength="40" id="label-${t.id}" value="${esc(t.gate?.label || "功能 #" + t.id)}"></label></div>`
+     <div class="menuPreview">菜单名称<strong>${esc(t.feature_name || "功能 #" + t.id)}</strong></div></div>`
       : "";
   const state = v.merged
     ? "merged"
@@ -1255,7 +1256,6 @@ async function action(op, who = id) {
             : op === "gate"
               ? Number($("#target-" + who)?.value) || undefined
               : undefined,
-        label: op === "gate" ? $("#label-" + who)?.value : undefined,
         rev: tasks.find((t) => t.id === who)?.rev || 0,
       }),
     });
@@ -1279,12 +1279,6 @@ async function action(op, who = id) {
   }
 }
 document.oninput = (e) => {
-  if (e.target.matches(".releaseFields input")) {
-    const row = e.target.closest(".releaseRow");
-    row.querySelector('[data-action="publish"]').disabled = true;
-    row.querySelector(".gateStatus").classList.remove("ready");
-    row.querySelector(".gateStatus span").textContent = "请检查发布门控";
-  }
   if (e.target.matches(".chat textarea")) {
     draft = e.target.value;
     resizeComposer();

@@ -230,13 +230,63 @@ pub struct Gate {
     label: String,
 }
 
-pub async fn gate(
-    db: &Db,
-    me: &super::access::Member,
-    t: &mut Task,
-    publish: bool,
-    label: Option<&str>,
-) -> Api<()> {
+// Only use content already visible in the released page, never private chat titles.
+pub fn feature_name(id: i64, html: &str) -> String {
+    let doc = scraper::Html::parse_document(html);
+    for selector in ["head > title", "body h1"] {
+        for node in doc.select(&scraper::Selector::parse(selector).unwrap()) {
+            let text = node.text().collect::<String>();
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let text = text.replace(" - ", "|").replace(" — ", "|");
+            for part in text.split(['|', '｜', '·', '•', '–', '—']) {
+                let name = part.trim();
+                if name.chars().any(char::is_control)
+                    || !name.chars().any(char::is_alphanumeric)
+                    || matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "luna"
+                            | "document"
+                            | "untitled"
+                            | "home"
+                            | "首页"
+                            | "主页"
+                            | "未命名"
+                            | "无标题文档"
+                            | "欢迎使用"
+                    )
+                {
+                    continue;
+                }
+                return name.chars().take(40).collect();
+            }
+        }
+    }
+    format!("功能 #{id}")
+}
+
+pub async fn backfill_names(
+    db: &tokio_postgres::Client,
+) -> std::result::Result<(), tokio_postgres::Error> {
+    let rows = db
+        .query(
+            "SELECT id,body->>'html' FROM tasks WHERE body->>'status'='done'
+        AND coalesce(body->>'feature_name','')='' AND body->>'html' IS NOT NULL",
+            &[],
+        )
+        .await?;
+    for row in rows {
+        let id: i64 = row.get(0);
+        let name = feature_name(id, row.get(1));
+        db.execute(
+            "UPDATE tasks SET body=jsonb_set(body,'{feature_name}',to_jsonb($2::text)) WHERE id=$1",
+            &[&id, &name],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn gate(db: &Db, me: &super::access::Member, t: &mut Task, publish: bool) -> Api<()> {
     let module_id = t.module_id.ok_or_else(|| err("请选择要发布到的业务模块"))?;
     let module = super::modules::business_context(db, me, module_id).await?;
     let html = t.html.trim().to_ascii_lowercase();
@@ -256,23 +306,7 @@ pub async fn gate(
     {
         return Err(err("请先在 BETA 平台测试通过当前提交"));
     }
-    let default = format!("功能 #{}", t.id);
-    let label = if publish {
-        t.gate
-            .as_ref()
-            .map(|g| g.label.as_str())
-            .unwrap_or_default()
-    } else {
-        label.unwrap_or_default().trim()
-    };
-    let label = if label.is_empty() {
-        default
-    } else {
-        label.to_owned()
-    };
-    if label.chars().count() > 40 || label.chars().any(char::is_control) {
-        return Err(err("功能名称最多 40 个字符，不能换行"));
-    }
+    let label = feature_name(t.id, &t.html);
     let candidate = Gate {
         module_id,
         commit: v.commit.clone(),
@@ -375,6 +409,34 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn names_from_published_content() {
+        assert_eq!(
+            feature_name(3, "<TITLE>番茄钟 · 本机离线</TITLE>"),
+            "番茄钟"
+        );
+        assert_eq!(
+            feature_name(
+                4,
+                "<title>Document</title><h1><span></span>采购 &amp; 库存</h1>"
+            ),
+            "采购 & 库存"
+        );
+        assert_eq!(
+            feature_name(5, "<title>Luna | SKU-查询</title>"),
+            "SKU-查询"
+        );
+        assert_eq!(
+            feature_name(6, "<script>let text='<h1>示例</h1>'</script>"),
+            "功能 #6"
+        );
+        assert_eq!(
+            feature_name(7, &format!("<title>{}</title>", "钟".repeat(41)))
+                .chars()
+                .count(),
+            40
+        );
+    }
     #[test]
     fn release_only_the_reviewed_tree() {
         let dir = std::env::temp_dir().join(format!(
