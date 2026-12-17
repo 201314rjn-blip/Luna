@@ -1,4 +1,14 @@
 let me;
+const cache = (() => {
+  try {
+    const storage = window.localStorage;
+    storage.setItem("luna.check", "1");
+    storage.removeItem("luna.check");
+    return storage;
+  } catch {
+    return Object.create(null);
+  }
+})();
 const can = (i) => me?.platforms.includes(i);
 const $ = (s) => document.querySelector(s),
   icons = [
@@ -76,7 +86,7 @@ function toast(s) {
 function modal(title, html) {
   $("#detail").innerHTML = "<h2>" + esc(title) + "</h2>" + html;
   $("dialog").showModal();
-  lucide.createIcons();
+  window.lucide?.createIcons();
 }
 function team(t) {
   return (
@@ -304,7 +314,7 @@ function openThreadMenu(b, t) {
   menu.innerHTML = `<button data-edit="rename">${icon("pencil")}重命名</button>
   <button data-edit="${t.pinned ? "unpin" : "pin"}">${icon(t.pinned ? "pin-off" : "pin")}${t.pinned ? "取消置顶" : "置顶"}</button>
   <button data-edit="delete" class="danger">${icon("trash-2")}删除</button>`;
-  lucide.createIcons();
+  window.lucide?.createIcons();
   const rect = b.getBoundingClientRect();
   menu.showPopover();
   menu.style.left =
@@ -410,7 +420,7 @@ function sidebar() {
   $("#query").oninput = (e) => {
     historyQuery = e.target.value;
     $(".history").innerHTML = historyList();
-    lucide.createIcons();
+    window.lucide?.createIcons();
   };
 }
 function threadHeader(t) {
@@ -571,10 +581,10 @@ document.addEventListener("click", async (e) => {
     try {
       await navigator.clipboard.writeText(message.text);
       button.innerHTML = icon("check");
-      lucide.createIcons();
+      window.lucide?.createIcons();
       setTimeout(() => {
         button.innerHTML = icon("copy");
-        lucide.createIcons();
+        window.lucide?.createIcons();
       }, 1500);
     } catch {
       toast("无法复制，请选择文字手动复制");
@@ -608,7 +618,7 @@ async function loadModels() {
  </div>`;
       })
       .join("");
-    lucide.createIcons();
+    window.lucide?.createIcons();
     for (const card of box.children) {
       const r = data.roles[+card.dataset.index],
         find = (q) => card.querySelector(q);
@@ -851,7 +861,7 @@ function render() {
     $("nav").replaceChildren();
     $("main").innerHTML =
       '<article class="card empty">当前角色尚未获分配平台，请联系管理员。</article>';
-    lucide.createIcons();
+    window.lucide?.createIcons();
     return;
   }
   $("nav").innerHTML = me.modules
@@ -863,7 +873,7 @@ function render() {
   $("#bell").classList.toggle(
     "unread",
     tasks.some(
-      (t) => t.logs.at(-1)?.time > Number(localStorage["read-" + me.id] || 0),
+      (t) => t.logs.at(-1)?.time > Number(cache["read-" + me.id] || 0),
     ),
   );
   const panelVisible =
@@ -881,7 +891,7 @@ function render() {
             (records() || emptyRecords()) +
             "</article>"
           : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
-  lucide.createIcons();
+  window.lucide?.createIcons();
   for (const b of document.querySelectorAll("main [data-nav]"))
     if (!can(+b.dataset.nav)) b.remove();
   if (!can(6))
@@ -940,7 +950,7 @@ updateNavigation();
 function navigate(n) {
   if (!can(n)) return;
   page = n;
-  if (page === 2) localStorage["read-" + me.id] = Date.now();
+  if (page === 2) cache["read-" + me.id] = Date.now();
   render();
 }
 let refreshing = 0;
@@ -1155,7 +1165,7 @@ document.onclick = (e) => {
     );
   }
   if (b.id === "read") {
-    localStorage["read-" + me.id] = Date.now();
+    cache["read-" + me.id] = Date.now();
     $("#bell").classList.remove("unread");
     toast("已全部标为已读");
   }
@@ -1174,7 +1184,7 @@ $("#logout").onclick = async () => {
   try {
     const r = await fetch("/api/logout", { method: "POST" });
     if (!r.ok) throw Error();
-    localStorage.setItem("luna.auth", String(Date.now()));
+    cache["luna.auth"] = String(Date.now());
     location.replace("/login");
   } catch {
     toast("退出失败，请重试");

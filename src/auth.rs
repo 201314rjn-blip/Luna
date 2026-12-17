@@ -2,7 +2,7 @@ use super::access::Member;
 use super::{Api, Db, err};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
-    Json,
+    Form, Json,
     extract::{Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::Next,
@@ -107,6 +107,33 @@ pub struct Credentials {
     remember: bool,
 }
 static FAILURES: LazyLock<Mutex<Vec<Instant>>> = LazyLock::new(|| Mutex::new(vec![]));
+#[derive(Deserialize)]
+pub struct LoginForm {
+    username: String,
+    password: String,
+    #[serde(default)]
+    remember: bool,
+}
+
+// Existing accounts can submit directly if the login script fails to load.
+pub async fn login_form(db: State<Db>, Form(form): Form<LoginForm>) -> Api<Response> {
+    let response = login(
+        db,
+        Json(Credentials {
+            username: form.username,
+            password: form.password,
+            remember: form.remember,
+            setup: false,
+        }),
+    )
+    .await?;
+    let mut redirect = Redirect::to("/").into_response();
+    redirect.headers_mut().insert(
+        header::SET_COOKIE,
+        response.headers()[header::SET_COOKIE].clone(),
+    );
+    Ok(redirect)
+}
 pub async fn login(State(db): State<Db>, Json(input): Json<Credentials>) -> Api<Response> {
     let user = input.username.trim().to_owned();
     if user.is_empty() || user.chars().count() > 40 || user.chars().any(char::is_control) {

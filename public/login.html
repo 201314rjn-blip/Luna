@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>登录 · Luna</title>
     <link rel="stylesheet" href="/login.css" />
-    <script defer src="/icons.js"></script>
+
     <script defer src="/login.js"></script>
   </head>
   <body>
@@ -23,17 +23,41 @@
           <h1>多智能体协作平台</h1>
           <p>和 Luna 团队一起，把想法做成网页。</p>
         </div>
-        <div class="caption"><i data-lucide="monitor"></i>本机工作空间</div>
+        <div class="caption">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect width="20" height="14" x="2" y="3" rx="2" />
+            <line x1="8" x2="16" y1="21" y2="21" />
+            <line x1="12" x2="12" y1="17" y2="21" /></svg
+          >本机工作空间
+        </div>
       </aside>
       <main>
-        <form method="post" action="/api/session" autocomplete="on">
+        <form method="post" action="/login" autocomplete="on">
           <h2>欢迎回来</h2>
           <p id="hint">登录 Luna，继续你的工作</p>
           <label for="user">用户名</label>
           <div class="field">
-            <i data-lucide="user-round"></i
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="8" r="5" />
+              <path d="M20 21a8 8 0 0 0-16 0" /></svg
             ><input
               id="user"
+              autocapitalize="none"
+              spellcheck="false"
               name="username"
               required
               maxlength="40"
@@ -44,7 +68,17 @@
           </div>
           <label for="password">密码</label>
           <div class="field">
-            <i data-lucide="lock-keyhole"></i
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="16" r="1" />
+              <rect x="3" y="10" width="18" height="12" rx="2" />
+              <path d="M7 10V7a5 5 0 0 1 10 0v3" /></svg
             ><input
               id="password"
               name="password"
@@ -54,13 +88,51 @@
               maxlength="128"
               placeholder="请输入密码"
             /><button class="eye" aria-label="显示密码" type="button">
-              <i data-lucide="eye"></i>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"
+                />
+                <circle cx="12" cy="12" r="3" /></svg
+              ><svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"
+                />
+                <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+                <path
+                  d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"
+                />
+                <path d="m2 2 20 20" />
+              </svg>
             </button>
           </div>
           <div id="repeat" hidden>
             <label for="confirm">确认密码</label>
             <div class="field">
-              <i data-lucide="lock-keyhole"></i
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="16" r="1" />
+                <rect x="3" y="10" width="18" height="12" rx="2" />
+                <path d="M7 10V7a5 5 0 0 1 10 0v3" /></svg
               ><input
                 id="confirm"
                 type="password"
@@ -68,20 +140,79 @@
                 maxlength="128"
                 placeholder="请再次输入密码"
               /><button class="eye" aria-label="显示密码" type="button">
-                <i data-lucide="eye"></i>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"
+                  />
+                  <circle cx="12" cy="12" r="3" /></svg
+                ><svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"
+                  />
+                  <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+                  <path
+                    d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"
+                  />
+                  <path d="m2 2 20 20" />
+                </svg>
               </button>
             </div>
           </div>
           <label class="remember"
-            ><input id="remember" type="checkbox" />7 天内保持登录</label
+            ><input
+              id="remember"
+              name="remember"
+              value="true"
+              type="checkbox"
+            />7 天内保持登录</label
           >
           <div role="alert" id="error"></div>
+          <noscript>登录工作台需要启用 JavaScript。</noscript>
           <button type="button" id="reload" hidden>重新连接</button>
-          <button id="submit" disabled>
-            <span>登录</span><i data-lucide="arrow-right"></i>
+          <button id="submit" type="submit">
+            <span>登录</span
+            ><svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 12h14" />
+              <path d="m12 5 7 7-7 7" />
+            </svg>
           </button>
         </form>
-        <footer><i data-lucide="shield-check"></i>账号数据保存在本机</footer>
+        <footer>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+            />
+            <path d="m9 12 2 2 4-4" /></svg
+          >账号数据保存在本机
+        </footer>
       </main>
     </div>
   </body>

@@ -112,7 +112,7 @@ function drawDirectory() {
       selectedRole = +e.target.value;
       drawDirectory();
     };
-  lucide.createIcons();
+  window.lucide?.createIcons();
 }
 function platformFields(ids, locked = false) {
   return (
