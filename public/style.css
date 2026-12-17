@@ -1911,20 +1911,98 @@ body footer {
   border-radius: 0;
   height: auto;
 }
-/* Keep the landscape behind the conversation, clear of the task panel. */
+/* Keep the character behind the conversation and clear of the task panel. */
 .conversation .workspace .chat {
-  --sky: linear-gradient(#e0e4fb, #f1f0ff 46%, #fff2f5 69%, #ced6f7);
-  background: var(--sky), #f4f4ff url(/night.svg) center 78% / cover no-repeat;
-  background-blend-mode: screen, normal;
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  background: #252860 url(/night.svg) center 67% / cover;
 }
-.conversation .chat:has(.startChat) {
-  --sky: linear-gradient(
-    #becaf7,
-    #e2d9ff 34%,
-    #fbd5e1 63%,
-    #a5a5e1 88%,
-    #8e9ddb
-  );
+.conversation .chat::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 30%;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #15194a94, transparent 75%),
+    url(/moonlight.jpg) center 68% / cover no-repeat;
+  mask-image: linear-gradient(90deg, transparent, black 40%);
+}
+.conversation .chat::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, #14133f66, #17124b10 36%, #14133f44);
+}
+
+.conversation .chat:has(.messages)::after {
+  background: linear-gradient(145deg, #10133c6b, #29205c40 60%, #17133375);
+}
+.conversation .threadHead,
+.conversation .threadHead button:not(.crew) {
+  color: white;
+  text-shadow: 0 1px 5px #120d46;
+}
+.conversation .chat .message:not(.mine, .handoff) .bubble {
+  padding: 11px 16px;
+  background: #fffffff5;
+  border-radius: 4px 17px 17px;
+  box-shadow: 0 3px 18px #110a3f24;
+}
+.conversation .message:not(.handoff) .speaker,
+.conversation .message:not(.handoff) .options,
+.conversation .message:not(.handoff) .options button {
+  color: #fff;
+  text-shadow:
+    0 1px 5px #120d46,
+    0 0 12px #0c093b;
+}
+.conversation .message:not(.handoff) .options {
+  background: #1413348c;
+  border-radius: 20px;
+  padding: 0 8px;
+  margin-top: 5px;
+}
+.conversation .message:not(.handoff) .speaker {
+  margin-bottom: 6px;
+}
+.conversation .chat .messages > .error {
+  background: #fff3f6;
+  color: #a92649;
+  padding: 10px 14px;
+  border-radius: 14px;
+}
+@container (min-width: 860px) {
+  .conversation .chat .startChat {
+    align-items: flex-start;
+    padding: 30px 44% 50px 6%;
+  }
+}
+@container (width < 860px) {
+  .conversation .chat .startChat {
+    justify-content: safe flex-end;
+    padding-bottom: min(6%, 36px);
+  }
+  .conversation .chat .welcome {
+    margin-bottom: auto;
+    padding-bottom: 20px;
+  }
+  .conversation .chat::before {
+    inset: 0;
+    mask-image: none;
+    background-position:
+      center,
+      center 72%;
+  }
+  .conversation .chat:has(.lastPlans)::before {
+    inset: -16vh 0 0;
+    clip-path: inset(16vh 0 0);
+    background-position:
+      center,
+      center 84%;
+  }
 }
 .conversation .workspace .progress {
   border-left: 1px solid var(--line);
@@ -1949,7 +2027,7 @@ body footer {
   gap: 0;
   padding: 4px 9px;
   color: #414064;
-  background: #ffffffab;
+  background: #ffffffe0;
   border: 1px solid #ffffffcf;
   border-radius: 30px;
 }
@@ -2598,13 +2676,15 @@ dialog #applyThread.danger {
   width: 100%;
   max-width: 760px;
   margin-top: 22px;
-  color: #47456b;
+  color: white;
+  text-shadow: 0 1px 6px #17113a;
   font-size: 13px;
   max-height: 25vh;
   overflow: auto;
   flex: none;
 }
 .lastPlans .progressBrief {
+  text-shadow: none;
   margin: 7px 0 0;
   width: 100%;
 }
@@ -2874,40 +2954,29 @@ a:focus-visible {
   width: 100%;
   max-width: 760px;
   flex: none;
-  position: relative;
-  padding: 44px 40px 77px;
-  border-radius: 26px 26px 0 0;
-  box-shadow: 0 10px 40px #38317424;
-  background:
-    linear-gradient(90deg, #161e63 0%, #253385 32%, transparent 66%),
-    #161e63 url(/moonlight.jpg) right 60% / 68% auto no-repeat;
+  margin-bottom: 26px;
+  text-shadow: 0 2px 12px #26206499;
   color: white;
 }
 .conversation .welcome h3 {
   color: white;
   font-weight: 650;
-  font-size: 30px;
-  letter-spacing: 0.4px;
-  margin-bottom: 5px;
+  font-size: clamp(26px, 3.5cqw, 44px);
+  margin-bottom: 10px;
+}
+.welcome h3::before {
+  content: "✦";
+  color: #ffe3af;
+  font-size: 0.75em;
 }
 .welcome p {
-  font-size: 16px;
-  color: #f1efff;
+  font-size: clamp(14px, 1.65cqw, 18px);
 }
 .conversation .composer {
-  box-shadow:
-    0 6px 22px #2e28620a,
-    0 1px 4px #2e286209;
-  background: white;
+  box-shadow: 0 9px 40px #21154e44;
+  background: #fffffffa;
   border: 1px solid #dddfee;
   border-radius: 21px;
-}
-.conversation .startChat .composer {
-  margin-top: -31px;
-  box-shadow:
-    0 17px 38px #312b7624,
-    0 3px 7px #41388008;
-  border-color: #e1e1f2;
 }
 .conversation .composer:focus-within {
   background: white;
@@ -2921,25 +2990,13 @@ a:focus-visible {
   opacity: 1;
 }
 .conversation .mine .bubble {
-  background: #fff;
-  box-shadow: 0 3px 14px #514e9410;
+  background: #e4e1ff;
+  border-radius: 17px 4px 17px 17px;
+  box-shadow: 0 3px 14px #130c491f;
 }
 @media (max-width: 620px) {
   .conversation .startChat {
     padding: 12px 4% 7vh;
-  }
-  .welcome {
-    padding: 30px 19px 62px;
-    background-position:
-      center,
-      right 60%;
-    border-radius: 20px 20px 0 0;
-  }
-  .conversation .welcome h3 {
-    font-size: 23px;
-  }
-  .welcome p {
-    font-size: 13px;
   }
   .records .row {
     padding: 16px 0;
@@ -2951,10 +3008,6 @@ a:focus-visible {
   }
   .conversation .startChat {
     padding-bottom: 3vh;
-  }
-  .welcome {
-    padding-top: 39px;
-    padding-bottom: 75px;
   }
 }
 .blankState {
@@ -3073,18 +3126,6 @@ aside {
   .conversation .startChat {
     padding: 12px 4% 5vh;
   }
-  .conversation .welcome {
-    padding: 29px 24px 63px;
-    background-position:
-      center,
-      right 60%;
-  }
-  .conversation .welcome h3 {
-    font-size: 24px;
-  }
-  .welcome p {
-    font-size: 14px;
-  }
   .conversation .composer {
     padding: 14px 10px 10px;
     margin-bottom: 14px;
@@ -3191,15 +3232,6 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
   .conversation .startChat {
     padding-inline: 10px;
   }
-  .conversation .welcome {
-    padding-inline: 14px;
-  }
-  .conversation .welcome h3 {
-    font-size: clamp(17px, 5vw, 23px);
-  }
-  .welcome p {
-    font-size: clamp(11px, 3vw, 13px);
-  }
   .records {
     padding: 8px 12px;
   }
@@ -3228,11 +3260,6 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
   }
   .conversation .tools {
     gap: 2px;
-  }
-  .conversation .welcome {
-    background-position:
-      center,
-      right 60%;
   }
   .conversation .messages {
     padding: 9px;
