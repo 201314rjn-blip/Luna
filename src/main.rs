@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{StatusCode, header},
     middleware,
     response::{Html, IntoResponse, Response},
@@ -222,7 +222,7 @@ async fn save(db: &Client, owner: i32, t: &mut Task) -> Api<()> {
             "WITH saved AS ({update} RETURNING t.id,t.body)
         INSERT INTO module_releases(module_id,task_id,version)
         SELECT (body->>'module_id')::int,id,body#>>'{{git,merged}}' FROM saved
-        ON CONFLICT(module_id) DO UPDATE SET task_id=excluded.task_id,
+        ON CONFLICT(task_id) DO UPDATE SET module_id=excluded.module_id,
         version=excluded.version,released_at=clock_timestamp()"
         )
     } else {
@@ -299,6 +299,7 @@ struct Action {
     rev: i32,
     #[serde(alias = "moduleId")]
     module_id: Option<i32>,
+    label: Option<String>,
 }
 async fn action(
     State(db): State<Db>,
@@ -316,8 +317,8 @@ async fn action(
     } else {
         None
     };
-    if a.module_id.is_some() && a.op != "ask" {
-        return Err(err("仅发送消息时可以选择业务模块"));
+    if a.module_id.is_some() && !matches!(a.op.as_str(), "ask" | "gate") {
+        return Err(err("仅发送消息或检查门控时可以选择业务模块"));
     }
     let mut t = if a.id == 0 && a.op == "ask" {
         Task {
@@ -371,7 +372,13 @@ async fn action(
             release::apply(&db, me.id, &mut t, op).await?;
         }
         "gate" | "publish" if t.status == "done" && !t.published => {
-            release::gate(&db, &me, &mut t, a.op == "publish").await?;
+            if let Some(module) = a.module_id {
+                if t.module_id.is_some_and(|id| id != module) {
+                    return Err(err("不能更改已关联的业务模块"));
+                }
+                t.module_id = Some(module);
+            }
+            release::gate(&db, &me, &mut t, a.op == "publish", a.label.as_deref()).await?;
         }
         "withdraw" if t.status == "done" && t.published => {
             t.published = false;
@@ -437,6 +444,7 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
         && !has(module_id as i32)
     {
         t["module_id"] = Value::Null;
+        t["module_unavailable"] = json!(true);
         t["gate"] = Value::Null;
     }
     if !has(0) && !has(5) {
@@ -458,15 +466,20 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
     }
     Some(t)
 }
+#[derive(Deserialize)]
+struct PageQuery {
+    feature: Option<i64>,
+}
 async fn page(
     State(db): State<Db>,
     Extension(me): Extension<Member>,
     Path((mode, id)): Path<(String, i64)>,
+    Query(query): Query<PageQuery>,
 ) -> Api<Response> {
     if mode == "business" {
         let module = i32::try_from(id).map_err(|_| err("业务模块不存在"))?;
         modules::business_context(&db, &me, module).await?;
-        let row=db.query_opt("SELECT t.body->>'html' FROM active_module_releases r JOIN tasks t ON t.id=r.task_id WHERE r.module_id=$1",&[&module]).await.map_err(err)?.ok_or_else(||(StatusCode::NOT_FOUND,"此模块暂无正式版".into()))?;
+        let row=db.query_opt("SELECT t.body->>'html' FROM active_module_releases r JOIN tasks t ON t.id=r.task_id WHERE r.module_id=$1 AND ($2::bigint IS NULL OR r.task_id=$2) ORDER BY r.released_at DESC,r.task_id DESC LIMIT 1",&[&module,&query.feature]).await.map_err(err)?.ok_or_else(||(StatusCode::NOT_FOUND,"该功能未发布或已撤回".into()))?;
         let html: String = row.get(0);
         return Ok(([(header::X_FRAME_OPTIONS,"SAMEORIGIN"),(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'")],Html(html)).into_response());
     }
@@ -685,8 +698,23 @@ async fn legacy_migration() {
     auth::init(&db).await.unwrap();
     auth::init(&db).await.unwrap();
     db.batch_execute("CREATE TEMP TABLE tasks(id bigint PRIMARY KEY,rev int,body jsonb);INSERT INTO tasks VALUES(7,1,'{}'),(8,1,'{\"previous\":7}')").await.unwrap();
+    db.batch_execute("CREATE TEMP TABLE module_releases(module_id integer PRIMARY KEY,task_id bigint UNIQUE NOT NULL,version text NOT NULL,released_at timestamptz DEFAULT now());
+        INSERT INTO module_releases(module_id,task_id,version) VALUES (7,7,'old')").await.unwrap();
     conversations::init(&db).await.unwrap();
     conversations::init(&db).await.unwrap();
+    db.execute(
+        "INSERT INTO module_releases(module_id,task_id,version) VALUES (7,8,'new')",
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        db.query("SELECT task_id FROM module_releases WHERE module_id=7", &[])
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
     let count:i64=db.query_one("SELECT count(*) FROM tasks JOIN conversations c ON c.id=conversation_id WHERE owner_id=1 AND conversation_id=7",&[]).await.unwrap().get(0);
     assert_eq!(count, 2);
     let r=db.query_one("SELECT a.username,a.pass_hash FROM accounts a JOIN sessions s ON a.id=s.account_id WHERE a.id=1 AND s.generation=a.generation AND a.enabled AND a.role_id=1",&[]).await.unwrap();

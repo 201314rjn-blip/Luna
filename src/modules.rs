@@ -18,8 +18,11 @@ pub async fn catalog(db: &Client, me: &Member) -> Api<Value> {
     let row = db
         .query_one(
             "SELECT coalesce(json_agg(row_data ORDER BY kind, id=-2, id),'[]') FROM (
-              SELECT m.*,r.version AS release_version FROM modules m
-              LEFT JOIN active_module_releases r ON r.module_id=m.id
+              SELECT m.*,coalesce((SELECT json_agg(json_build_object(
+                 'id',r.task_id,'label',r.label,'version',r.version)
+                 ORDER BY r.released_at DESC,r.task_id DESC)
+                 FROM active_module_releases r WHERE r.module_id=m.id),'[]') AS releases
+              FROM modules m
               WHERE m.id=ANY($1)) row_data",
             &[&me.platforms],
         )
