@@ -3013,3 +3013,103 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
     flex-wrap: wrap;
   }
 }
+
+/* Structured replies, with plain text preserved for user messages and copying. */
+.reply {
+  white-space: normal;
+  line-height: 1.78;
+  overflow-wrap: anywhere;
+}
+.reply :where(p, h4, ol, ul, pre) {
+  margin: 0;
+}
+.reply > * + * {
+  margin-top: 8px;
+}
+.reply h4 {
+  color: #252947;
+  font-size: 1em;
+  font-weight: 650;
+}
+.reply > * + h4 {
+  margin-top: 16px;
+}
+.reply :is(ol, ul) {
+  padding-left: 1.65em;
+}
+.reply li {
+  padding-left: 0.22em;
+}
+.reply li + li {
+  margin-top: 5px;
+}
+.reply li::marker {
+  color: #6352ce;
+  font-weight: 600;
+}
+.reply code {
+  font:
+    0.9em/1.6 Consolas,
+    monospace;
+  background: #f1f1f9;
+  border-radius: 5px;
+  padding: 2px 5px;
+  color: #473895;
+}
+.reply pre {
+  background: #f6f7fc;
+  border: 1px solid var(--line);
+  padding: 12px 14px;
+  border-radius: 10px;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.reply pre code {
+  color: #292c43;
+  background: none;
+  padding: 0;
+  white-space: pre;
+}
+.conversation .message.handoff {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 2px 9px;
+  padding: 8px 12px 8px 43px;
+  margin: 0 0 22px;
+  border-radius: 10px;
+  background: #f6f6fc;
+}
+.conversation .handoff .avatar {
+  width: 24px;
+  height: 24px;
+  top: 9px;
+  left: 10px;
+}
+.handoff .speaker {
+  font-size: 13px;
+  font-weight: 600;
+  color: #5449a9;
+  margin: 0;
+}
+.conversation .handoff .reply {
+  color: #555e78;
+  font-size: 14px;
+  flex: 1 1 200px;
+}
+.handoff .options {
+  height: 25px;
+  margin: 0;
+}
+.handoff .options time {
+  display: none;
+}
+@media (max-width: 620px) {
+  .conversation .handoff .reply {
+    flex-basis: 100%;
+    order: 2;
+  }
+  .handoff .options {
+    margin-left: auto;
+  }
+}

@@ -13,7 +13,14 @@ const task = {
   steps: ["沟通需求与分派职责", "整理并提交需求", "拆分开发任务"],
   status: "waiting",
   logs: [{ time: Date.now() }],
-  chat: [{ user: true, text: "创建客户资料页面", time: Date.now() }],
+  chat: [
+    { user: true, text: "创建**客户资料**页面", time: Date.now() },
+    {
+      user: false,
+      text: "## 主要功能\n- **搜索**客户\n- 输入 `<测试>`\n\n验收条件\n1. 显示匹配结果\n2. 清空筛选\n```html\n<img src=x>\n```",
+      time: Date.now(),
+    },
+  ],
 };
 function update(at, status = "running", error = "") {
   Object.assign(task, { at, status, error, rev: task.rev + 1 });
@@ -37,6 +44,12 @@ try {
   await p.click("#submit");
   await p.click(".lastPlans button");
   await p.waitForSelector(".step.waiting");
+  assert.equal(await p.innerText(".mine .bubble"), "创建**客户资料**页面");
+  assert.equal(await p.innerText(".reply ul strong"), "搜索");
+  assert.equal(await p.locator(".reply h4").count(), 2);
+  assert.equal(await p.locator(".reply ol li").count(), 2);
+  assert.equal(await p.locator(".reply img").count(), 0);
+  assert.equal(await p.innerText(".reply pre code"), "<img src=x>");
   assert.equal(await p.locator(".liveAgent").count(), 0);
   assert.equal(await p.locator(".step").count(), 3);
   assert.deepEqual(

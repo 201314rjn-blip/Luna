@@ -113,7 +113,7 @@ impl Task {
                     .as_str()
                     .filter(|x| !x.is_empty())
                     .ok_or("缺少回复")?;
-                self.say(false, answer);
+                self.say(false, answer.trim());
                 if let Some(title) = v["title"].as_str().filter(|s| !s.is_empty()) {
                     self.title = title.chars().take(40).collect()
                 }
@@ -122,12 +122,12 @@ impl Task {
                     self.log("等待补充需求");
                     return Ok(());
                 }
-                self.report(0, "接下来请 Luna 副指挥整理需求，列出验收条件。")
+                self.report(0, "请副指挥梳理需求和验收条件。")
             }
             1 => {
                 self.summary = reply.into();
                 self.report(1, reply);
-                self.report(0, "需求已整理好。请 Luna 指挥官把它拆成具体的开发步骤。")
+                self.report(0, "请指挥官按需求安排开发步骤。")
             }
             2 => {
                 let steps: Vec<String> =
@@ -136,17 +136,15 @@ impl Task {
                 {
                     return Err("拆分步骤无效".into());
                 }
+                let steps: Vec<_> = steps.into_iter().map(|s| s.trim().to_owned()).collect();
                 let plan = steps
                     .iter()
                     .enumerate()
                     .map(|(i, s)| format!("{}. {s}", i + 1))
                     .collect::<Vec<_>>()
                     .join("\n");
-                self.report(
-                    2,
-                    &format!("我将开发任务拆成了 {} 步。\n{plan}", steps.len()),
-                );
-                self.report(0, "下面请 Luna 技术官按计划逐步开发。");
+                self.report(2, &format!("**开发计划 · 共 {} 步**\n{plan}", steps.len()));
+                self.report(0, "请技术官按计划开始开发。");
                 self.steps.extend(steps)
             }
             _ => {
@@ -167,10 +165,7 @@ impl Task {
             self.status = "done".into();
             self.report(
                 3,
-                &format!(
-                    "已完成全部 {} 个开发步骤，网页已生成。",
-                    self.steps.len() - 3
-                ),
+                &format!("网页已生成，{} 个开发步骤全部完成。", self.steps.len() - 3),
             );
         }
         Ok(())
@@ -185,15 +180,15 @@ impl Task {
         };
         let role = match self.at {
             0 => format!(
-                "你是 Luna 总指挥。与用户自然沟通，回答问题。需求足以开发本机单页网页时 ready 为 true，交由副指挥整理、指挥官拆分、技术官开发。信息不足请追问。仅输出 JSON 对象，字段 title 为短标题、reply 为中文回复、ready 为布尔值。对话 {}",
+                "你是 Luna 总指挥。用自然、简洁的中文直接回答，先给结论，再补充必要细节。普通问答或讨论方案时 ready 为 false。用户明确要求开发或修改本机单页网页且信息足够时，ready 为 true，用一两句说明用户将看到的具体效果。缺少关键信息时，先问一个最影响结果的问题。不要重复用户原话、寒暄、播报角色交接或声称已完成开发。复杂回答用短段落、简短小标题和列表，保留代码和报错原文。仅输出 JSON 对象，字段 title 为短标题、reply 为中文回复、ready 为布尔值。对话 {}",
                 json!(dialogue())
             ),
             1 => format!(
-                "你是 Luna 副指挥。整理并提交以下对话的需求及验收条件，中文纯文本，300字内。{}",
+                "你是 Luna 副指挥。根据以下对话整理本轮需求，中文 300 字内。依次使用三个独占一行的标题：目标、主要功能、验收条件。目标用一句话说明；其余两节每项以短横线和空格开头，每行一项。验收条件写明用户做什么、页面出现什么结果。不要添加未确认的功能，不写开场白或交接语。{}",
                 json!(dialogue())
             ),
             2 => format!(
-                "你是 Luna 指挥官。拆成2至4个可逐步增量开发的单页网页任务。仅输出 JSON 字符串数组，每项为20字以内中文步骤名。需求 {}",
+                "你是 Luna 指挥官。把需求拆成按执行顺序排列的 2 至 4 个单页网页开发步骤。仅输出 JSON 字符串数组，每项为 20 字以内的中文动宾短语，指明具体功能或可见结果，不带序号和句末标点，不重复。需求 {}",
                 self.summary
             ),
             _ => format!(
@@ -256,7 +251,7 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
         t.say(
             false,
             &format!(
-                "已提交到 {}（{}）。请在 BETA 平台预览并登记测试结果。",
+                "**网页可以预览了**\n请在 BETA 平台按验收条件测试，确认通过后再到发布平台合并。\n\n分支 `{}` · 提交 `{}`",
                 t.git.branch,
                 &t.git.commit[..8]
             ),
@@ -583,7 +578,7 @@ mod tests {
             .unwrap();
         assert_eq!(t.chat.len(), 5);
         assert_eq!(t.chat[4]["agent"], 0);
-        assert!(!t.prompt().contains("接下来请"));
+        assert!(!t.prompt().contains("请副指挥梳理"));
         t.advance("需求").unwrap();
         assert!(t.advance("[]").is_err());
         assert_eq!(t.chat.len(), 7);
