@@ -67,6 +67,10 @@ impl Task {
     fn say(&mut self, user: bool, msg: &str) {
         self.chat.push(json!({"time":now(),"user":user,"text":msg}))
     }
+    fn report(&mut self, agent: usize, text: &str) {
+        self.chat
+            .push(json!({"time":now(),"user":false,"agent":agent,"text":text}))
+    }
     // A follow-up keeps the original artifact and its publication URL intact.
     fn follow_up(self, id: i64) -> Self {
         Self {
@@ -113,12 +117,13 @@ impl Task {
                     self.log("等待补充需求");
                     return Ok(());
                 }
-                self.say(
-                    false,
-                    "已安排副指挥整理并提交需求，指挥官负责拆分，技术官将按顺序开发。",
-                )
+                self.report(0, "接下来请 Luna 副指挥整理需求，列出验收条件。")
             }
-            1 => self.summary = reply.into(),
+            1 => {
+                self.summary = reply.into();
+                self.report(1, reply);
+                self.report(0, "需求已整理好。请 Luna 指挥官把它拆成具体的开发步骤。")
+            }
             2 => {
                 let steps: Vec<String> =
                     serde_json::from_str(reply).map_err(|_| "拆分未返回有效数组")?;
@@ -126,6 +131,17 @@ impl Task {
                 {
                     return Err("拆分步骤无效".into());
                 }
+                let plan = steps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| format!("{}. {s}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.report(
+                    2,
+                    &format!("我将开发任务拆成了 {} 步。\n{plan}", steps.len()),
+                );
+                self.report(0, "下面请 Luna 技术官按计划逐步开发。");
                 self.steps.extend(steps)
             }
             _ => {
@@ -144,19 +160,33 @@ impl Task {
         self.at += 1;
         if self.at == self.steps.len() {
             self.status = "done".into();
-            self.say(false, "全部步骤已完成，可以在 BETA 平台预览并检查成果。")
+            self.report(
+                3,
+                &format!(
+                    "已完成全部 {} 个开发步骤，网页已生成。",
+                    self.steps.len() - 3
+                ),
+            );
+            self.say(false, "请在 BETA 平台预览成果，看看是否符合需求。")
         }
         Ok(())
     }
     fn prompt(&self) -> String {
+        // Keep workflow reports out of the user's conversation with the chief.
+        let dialogue = || {
+            self.chat
+                .iter()
+                .filter(|m| m.get("agent").is_none())
+                .collect::<Vec<_>>()
+        };
         let role = match self.at {
             0 => format!(
                 "你是 Luna 总指挥。与用户自然沟通，回答问题。需求足以开发本机单页网页时 ready 为 true，交由副指挥整理、指挥官拆分、技术官开发。信息不足请追问。仅输出 JSON 对象，字段 title 为短标题、reply 为中文回复、ready 为布尔值。对话 {}",
-                json!(self.chat)
+                json!(dialogue())
             ),
             1 => format!(
                 "你是 Luna 副指挥。整理并提交以下对话的需求及验收条件，中文纯文本，300字内。{}",
-                json!(self.chat)
+                json!(dialogue())
             ),
             2 => format!(
                 "你是 Luna 指挥官。拆成2至4个可逐步增量开发的单页网页任务。仅输出 JSON 字符串数组，每项为20字以内中文步骤名。需求 {}",
@@ -510,8 +540,12 @@ mod tests {
         t.advance(r#"{"ready":true,"title":"计时","reply":"收到"}"#)
             .unwrap();
         assert_eq!(t.chat.len(), 5);
+        assert_eq!(t.chat[4]["agent"], 0);
+        assert!(!t.prompt().contains("接下来请"));
         t.advance("需求").unwrap();
         assert!(t.advance("[]").is_err());
+        assert_eq!(t.chat.len(), 7);
+        assert_eq!(t.chat[5]["text"], "需求");
         assert_eq!(t.at, 2);
         t.advance(r#"["界面","交互"]"#).unwrap();
         assert_eq!(t.steps.len(), 5);
@@ -521,6 +555,15 @@ mod tests {
         t.advance("<html>last</html>").unwrap();
         assert_eq!(t.at, 5);
         assert_eq!(t.status, "done");
+        assert_eq!(
+            t.chat
+                .iter()
+                .filter_map(|m| m["agent"].as_u64())
+                .collect::<Vec<_>>(),
+            [0, 1, 0, 2, 0, 3]
+        );
+        assert!(t.chat[7]["text"].as_str().unwrap().contains("2. 交互"));
+        assert!(!json!(t.chat).to_string().contains("<html>"));
         assert!(!t.published);
         assert_eq!(t.logs.last().unwrap()["role"], 3);
     }

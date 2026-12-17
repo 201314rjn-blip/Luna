@@ -85,6 +85,28 @@ try {
   assert.deepEqual(await list(b), []);
   const [selected] = await b.selectOption("#chatModule", { label: mod });
   const x = await send(b, "isolated-history-" + suffix);
+  const speakers = [
+    "总指挥",
+    "总指挥",
+    "副指挥",
+    "总指挥",
+    "指挥官",
+    "总指挥",
+    "技术官",
+    "总指挥",
+  ].map((name) => "Luna " + name);
+  assert.deepEqual(
+    await b.locator(".message .speaker").allTextContents(),
+    speakers,
+  );
+  assert.equal(
+    await b.innerText('.message[aria-label="Luna 副指挥"] .bubble'),
+    "测试需求",
+  );
+  assert.match(
+    await b.innerText('.message[aria-label="Luna 指挥官"] .bubble'),
+    /1\. 完成测试/,
+  );
   assert.equal(await b.inputValue("#chatModule"), selected);
   assert.equal(await b.innerText(".linkedModule"), mod);
   const edit = async (op) => {
@@ -102,6 +124,10 @@ try {
   await edit("pin");
   await b.waitForSelector('.dateGroup:text("置顶")');
   const y = await send(b, "补充功能");
+  assert.deepEqual(await b.locator(".message .speaker").allTextContents(), [
+    ...speakers,
+    ...speakers,
+  ]);
   const versions = await list(b);
   assert.equal(versions.length, 2);
   assert.ok(versions.every((t) => t.module_id === Number(selected)));
