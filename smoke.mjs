@@ -62,7 +62,7 @@ try {
     await page.click("#submit");
     await page.waitForSelector('#health:text("本机服务正常")');
     await page.setViewportSize({ width: 717, height: 709 });
-    for (let i = 0; i < 7; i++) {
+    for (const i of [0, 1, 2, 3, 4, 5, 6, -2]) {
       await page.click('nav button[data-nav="' + i + '"]');
       assert.ok(await page.isVisible("nav .active .navName"));
       assert.ok(
@@ -133,6 +133,14 @@ try {
     await page.click(".close");
     for (const width of [390, 1100, 1280, 1440]) {
       await page.setViewportSize({ width, height: 800 });
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition)
+            .map((animation) => animation.finished),
+        ),
+      );
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth),
         width,

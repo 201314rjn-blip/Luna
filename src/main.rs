@@ -16,6 +16,7 @@ mod access;
 use access::Member;
 use axum::Extension;
 mod auth;
+mod components;
 mod config;
 mod conversations;
 mod deepseek;
@@ -407,7 +408,11 @@ async fn action(
     Ok(Json(id))
 }
 async fn list(State(db): State<Db>, Extension(me): Extension<Member>) -> Api<Json<Vec<Value>>> {
-    if me.platforms.iter().all(|p| *p == 3 || *p >= 7) {
+    if me
+        .platforms
+        .iter()
+        .all(|p| *p == components::ID || *p == 3 || *p >= 7)
+    {
         return Err((StatusCode::FORBIDDEN, "无权访问任务".into()));
     }
     Ok(Json(
@@ -509,6 +514,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::post(conversations::change),
         )
         .route("/api/tasks", get(list).post(action))
+        .route("/api/components", get(components::list))
         .route("/{mode}/{id}", get(page));
     for (url, file, mime) in [
         ("/", "public/index.html", "text/html; charset=utf-8"),

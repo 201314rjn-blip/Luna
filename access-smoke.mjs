@@ -51,6 +51,31 @@ const confirm = async () => {
 const row = () => p.locator("tr").filter({ hasText: name });
 try {
   await login(p, "test-admin", "IsolatedTest!123");
+  await p.click('nav [data-nav="-2"]');
+  await p.waitForSelector(".componentTile");
+  assert.equal(await p.locator(".componentTile").count(), 6);
+  await p.click('[data-category="2"]');
+  await p.fill(".componentTools input", "消息");
+  assert.equal(await p.locator(".componentTile").count(), 1);
+  await p.frameLocator(".componentTile iframe").getByRole("checkbox").uncheck();
+  await p.click("[data-source]");
+  assert.match(await p.inputValue("#componentSource"), /接收消息通知/);
+  await p.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          window.copied = text;
+        },
+      },
+    }),
+  );
+  await p.click("#copyComponent");
+  assert.equal(
+    await p.evaluate(() => window.copied),
+    await p.inputValue("#componentSource"),
+  );
+  await p.click(".close");
   await p.click('nav [data-nav="3"]');
   await tab("roles");
   await p.click("[data-manage=new_role]");
@@ -72,7 +97,7 @@ try {
   );
   assert.equal(await api(p, "/api/modules", { ...data, roles: [-1] }), 400);
   await tab("modules");
-  assert.equal(await p.locator(".builtIn").count(), 7);
+  assert.equal(await p.locator(".builtIn").count(), 8);
   await p.click("[data-manage=new_module]");
   await p.fill("#moduleName", mod);
   await p.fill("#moduleDesc", data.description);
@@ -94,6 +119,7 @@ try {
   await login(q, name, pwd);
   await q.waitForSelector('nav [data-nav="2"]');
   assert.equal(await q.locator("nav button").count(), 2);
+  assert.equal(await api(q, "/api/components"), 403);
   assert.equal(await api(q, "/api/modules", data), 403);
   await q.locator("nav button").filter({ hasText: mod }).click();
   assert.equal(await q.innerText(".businessPage p"), data.description);
@@ -134,6 +160,7 @@ try {
     .locator("input")
     .uncheck();
   await p.check('.grant input[value="3"]');
+  await p.check('.grant input[value="-2"]');
   await p.click("[data-manage=permissions]");
   await q.waitForSelector(".model");
   assert.equal(
@@ -141,6 +168,10 @@ try {
     0,
   );
   assert.equal(await api(q, "/api/models"), 200);
+  assert.equal(await api(q, "/api/components"), 200);
+  await q.click('nav [data-nav="-2"]');
+  await q.waitForSelector(".componentTile");
+  await q.click('nav [data-nav="3"]');
   assert.equal(await api(q, "/api/admin"), 403);
   assert.equal(await api(q, "/api/tasks"), 403);
   assert.equal(await q.locator(".tabs button").count(), 1);

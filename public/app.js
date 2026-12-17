@@ -10,6 +10,7 @@ const cache = (() => {
   }
 })();
 const can = (i) => me?.platforms.includes(i);
+const COMPONENTS = -2;
 const $ = (s) => document.querySelector(s),
   icons = [
     "users",
@@ -34,6 +35,7 @@ const $ = (s) => document.querySelector(s),
     failed: "执行失败",
     done: "已完成",
   };
+icons[COMPONENTS] = "component";
 let tasks = [],
   id = 0,
   page = 0,
@@ -917,6 +919,73 @@ function moduleTag(kind) {
     ? '<span class="moduleTag">底座</span>'
     : '<span class="moduleTag business">业务</span>';
 }
+async function loadComponents() {
+  const host = $("#componentLibrary");
+  try {
+    const response = await fetch("/api/components");
+    if (!response.ok) throw Error();
+    const items = await response.json();
+    if (!host.isConnected) return;
+    const categories = ["全部", ...new Set(items.map((item) => item.category))];
+    host.innerHTML = `<div class="componentTools"><div class="tabs">${categories.map((name, i) => `<button data-category="${i}" class="${i ? "" : "chosen"}">${esc(name)}</button>`).join("")}</div>
+      <input type="search" aria-label="搜索组件" placeholder="搜索组件"></div>
+      <div class="componentGrid"></div>`;
+    const grid = host.querySelector(".componentGrid"),
+      search = host.querySelector("input");
+    let category = 0;
+    function draw() {
+      grid.innerHTML =
+        items
+          .map(({ name, category: group, html }, index) => {
+            if (
+              (category && group !== categories[category]) ||
+              !name.includes(search.value.trim())
+            )
+              return "";
+            const demo = `<body style="margin:0;display:grid;place-items:center;box-sizing:border-box;min-height:100vh;padding:12px">${html}</body>`;
+            return `<article class="card componentTile">
+          <iframe sandbox title="${esc(name)}预览" srcdoc="${esc(demo)}"></iframe>
+          <div><strong>${esc(name)}</strong><button data-source="${index}">查看代码</button></div>
+        </article>`;
+          })
+          .join("") || '<p class="empty">没有匹配的组件</p>';
+    }
+    search.oninput = draw;
+    host.onclick = (e) => {
+      const button = e.target.closest("button");
+      if (!button) return;
+      if (button.dataset.category != null) {
+        category = Number(button.dataset.category);
+        host.querySelector(".chosen").classList.remove("chosen");
+        button.classList.add("chosen");
+        draw();
+      } else if (button.dataset.source != null) {
+        const item = items[button.dataset.source];
+        modal(
+          item.name,
+          `<textarea id="componentSource" readonly aria-label="HTML 代码">${esc(item.html)}</textarea>
+          <div class="actions"><button id="copyComponent" class="primary">复制代码</button></div>`,
+        );
+        $("#copyComponent").onclick = async function () {
+          const source = $("#componentSource");
+          source.select();
+          try {
+            if (navigator.clipboard)
+              await navigator.clipboard.writeText(source.value);
+            else if (!document.execCommand("copy")) throw Error();
+            this.textContent = "已复制";
+          } catch {
+            this.textContent = "已选中，请手动复制";
+          }
+        };
+      }
+    };
+    draw();
+  } catch {
+    host.innerHTML =
+      '<p class="error">组件加载失败 <button data-nav="-2">重试</button></p>';
+  }
+}
 function businessPage(m) {
   const url = "/business/" + m.id;
   const content = m.release_version
@@ -935,7 +1004,7 @@ function render() {
     focus = document.activeElement?.matches(".chat textarea"),
     pos = $("textarea")?.selectionStart;
   if (!me) return;
-  if (!can(page)) page = me.platforms[0] ?? -1;
+  if (!can(page)) page = me.modules[0]?.id ?? -1;
   const current = me.modules.find((m) => m.id === page);
   $("#page").textContent = current?.name || "工作空间";
   $("#bell").hidden = !can(2);
@@ -972,13 +1041,15 @@ function render() {
       : `<div class="heading"><h1>${esc(current.name)}</h1></div>`) +
     (current.kind === "business"
       ? businessPage(current)
-      : page === 3
-        ? settingsPage()
-        : page
-          ? '<article class="card records">' +
-            (records() || emptyRecords()) +
-            "</article>"
-          : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
+      : page === COMPONENTS
+        ? '<div id="componentLibrary">正在加载组件…</div>'
+        : page === 3
+          ? settingsPage()
+          : page
+            ? '<article class="card records">' +
+              (records() || emptyRecords()) +
+              "</article>"
+            : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
   window.lucide?.createIcons();
   for (const b of document.querySelectorAll("main [data-nav]"))
     if (!can(+b.dataset.nav)) b.remove();
@@ -990,6 +1061,7 @@ function render() {
     document
       .querySelectorAll("[data-task]")
       .forEach((b) => (b.disabled = true));
+  if (page === COMPONENTS) loadComponents();
   if (page === 3) {
     if (sectionName === "models") loadModels();
     else loadDirectory();
@@ -1082,7 +1154,7 @@ async function refresh(force = false) {
     $("header .me").title = me.username;
     render();
   }
-  if (me.platforms.every((i) => i === 3 || i >= 7)) {
+  if (me.platforms.every((i) => i === COMPONENTS || i === 3 || i >= 7)) {
     $("#health").textContent = "本机服务正常";
     return;
   }
@@ -1115,7 +1187,7 @@ async function refresh(force = false) {
     tasks = data;
     version = v;
 
-    if (page !== 3 && page < 7) render();
+    if (page !== COMPONENTS && page !== 3 && page < 7) render();
   }
 }
 async function action(op, who = id) {
