@@ -1,8 +1,8 @@
 use axum::{
     Json, Router,
-    extract::{Path, Request, State},
+    extract::{Path, State},
     http::{StatusCode, header},
-    middleware::{self, Next},
+    middleware,
     response::{Html, IntoResponse, Response},
     routing::get,
 };
@@ -20,6 +20,7 @@ mod config;
 mod conversations;
 mod deepseek;
 mod modules;
+mod network;
 mod release;
 use deepseek::model;
 use release::Op;
@@ -460,22 +461,6 @@ async fn page(
     }
     Ok(([(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'")],Html(t.html)).into_response())
 }
-async fn guard(req: Request, next: Next) -> Response {
-    let h = req.headers();
-    if h.get("host").and_then(|x| x.to_str().ok()) != Some(HOST)
-        || req.method() == "POST"
-            && h.get("origin").and_then(|x| x.to_str().ok())
-                != Some(format!("http://{HOST}").as_str())
-    {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let mut r = next.run(req).await;
-    r.headers_mut()
-        .insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
-    r.headers_mut()
-        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    r
-}
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(HOST).await?;
@@ -556,12 +541,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
     }
-    println!("http://{HOST}");
-    axum::serve(
-        listener,
-        app.with_state(db).layer(middleware::from_fn(guard)),
-    )
-    .await?;
+    let ready = db
+        .query_opt("SELECT 1 FROM accounts WHERE id=1", &[])
+        .await?
+        .is_some();
+    network::start(listener, app.with_state(db), ready).await?;
     Ok(())
 }
 
