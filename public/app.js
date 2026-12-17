@@ -108,6 +108,15 @@ function modulePicker(t) {
   </label>`;
 }
 document.addEventListener("change", (e) => {
+  if (e.target.matches(".releaseFields select")) {
+    const row = e.target.closest(".releaseRow");
+    const target = businessModule(Number(e.target.value));
+    row.querySelector('[data-action="publish"]').disabled = !target;
+    row.querySelector(".gateStatus span").textContent = target
+      ? "发布时自动校验"
+      : "请选择业务模块";
+    return;
+  }
   if (e.target.id !== "chatModule") return;
   const selected = businessModule(Number(e.target.value));
   moduleDrafts.set(id, selected?.id ?? null);
@@ -785,26 +794,18 @@ function releaseRow(t) {
   );
   const options = me.modules.filter((m) => m.kind === "business");
   const canBind = !t.module_id && !t.module_unavailable && options.length > 0;
-  const checked =
-    pass &&
-    target &&
-    t.gate?.commit === v.commit &&
-    t.gate.module_id === target.id &&
-    !!t.gate.label &&
-    t.gate.label === t.feature_name;
-  const reason = !target
-    ? canBind
-      ? "请选择业务模块"
-      : "暂无可用业务模块或无访问权限"
-    : t.published
-      ? current
-        ? "已上线 · " + esc(current.label)
-        : "仅个人链接"
-      : !pass
-        ? "等待 BETA 通过"
-        : checked
-          ? "门控通过 · 源码与 Git 已核对"
-          : "待检查源码与 Git 主线";
+  const reason =
+    !pass && !t.published
+      ? "等待 BETA 通过"
+      : !target
+        ? canBind
+          ? "请选择业务模块"
+          : "暂无可用业务模块或无访问权限"
+        : t.published
+          ? current
+            ? "已上线 · " + esc(current.label)
+            : "仅个人链接"
+          : "发布时自动校验";
   const fields =
     page === 4 && !t.published && pass && (target || canBind)
       ? `<div class="releaseFields">${canBind ? `<label>发布到<select id="target-${t.id}"><option value="">请选择业务模块</option>${options.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select></label>` : ""}
@@ -851,24 +852,18 @@ function releaseRow(t) {
     if (!pass)
       controls +=
         '<button class="outline" data-nav="6">前往 BETA 测试</button>';
-    if ((target || canBind) && pass)
-      controls += actionButton(
-        "gate",
-        checked ? "重新检查" : "检查门控",
-        !checked,
-      );
     controls += actionButton(
       "publish",
-      v.merged ? "重新发布正式版" : "合并并发布正式版",
+      v.merged ? "重新发布正式版" : "发布正式版",
       true,
-      !checked,
+      !pass || !target,
     );
   }
   return `<div class="row releaseRow"><div class="releaseMeta">
   <button data-task="${t.id}"><strong>#${t.id}　${esc(t.title)}</strong></button>
   <p>${time(t.chat[0].time, true)} <span class="review ${state}">${label}</span></p>
   ${versionInfo(t) || "<p>历史版本 · 首次登记测试时将创建分支并提交</p>"}
-  ${page === 4 ? `<div class="gateStatus ${current || checked ? "ready" : ""}"><b>${esc(target?.name || "发布门控")}</b><span>${reason}</span></div>${fields}` : ""}
+  ${page === 4 ? `<div class="gateStatus ${current ? "ready" : ""}" role="status"><b>${esc(target?.name || "发布门控")}</b><span>${reason}</span></div>${fields}` : ""}
   </div><div class="releaseActions">${controls}</div></div>`;
 }
 
@@ -1170,8 +1165,14 @@ async function refresh(force = false) {
     me.id === session.id &&
     session.modules.length > me.modules.length
   ) {
+    const previous = activeFeature(businessModule(page));
     me = session;
-    render();
+    if (
+      previous &&
+      previous.version === activeFeature(businessModule(page))?.version
+    )
+      renderNavigation();
+    else render();
   }
   const accountKey = (s) =>
     JSON.stringify(s, (k, v) => (k === "releases" ? undefined : v));
@@ -1237,6 +1238,18 @@ async function refresh(force = false) {
 async function action(op, who = id) {
   if (busy) return;
   busy = true;
+  const publish =
+    op === "publish" && $(`[data-action="publish"][data-id="${who}"]`);
+  const status =
+    publish && publish.closest(".releaseRow").querySelector(".gateStatus span");
+  const target = publish && $("#target-" + who);
+  const caption = publish && publish.textContent;
+  if (publish) {
+    publish.disabled = true;
+    if (target) target.disabled = true;
+    publish.textContent = "发布中…";
+    status.textContent = "正在校验并发布…";
+  }
   resizeComposer();
   try {
     const r = await fetch("/api/tasks", {
@@ -1253,9 +1266,7 @@ async function action(op, who = id) {
         module_id:
           op === "ask"
             ? Number($("#chatModule")?.value) || null
-            : op === "gate"
-              ? Number($("#target-" + who)?.value) || undefined
-              : undefined,
+            : Number(target?.value) || undefined,
         rev: tasks.find((t) => t.id === who)?.rev || 0,
       }),
     });
@@ -1270,10 +1281,17 @@ async function action(op, who = id) {
         progressOpen = true;
       }
     }
+    if (status) status.textContent = "发布成功";
     await refresh(true);
   } catch (e) {
+    if (status) status.textContent = e.message;
     toast(e.message);
   } finally {
+    if (publish) {
+      publish.disabled = false;
+      publish.textContent = caption;
+      if (target) target.disabled = false;
+    }
     busy = false;
     resizeComposer();
   }

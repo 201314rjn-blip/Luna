@@ -155,10 +155,6 @@ try {
   const rejected = (await list(b))[0];
   assert.equal(rejected.git.commit, git.commit);
   assert.equal(
-    await post(b, "tasks", { op: "gate", id: y, rev: rejected.rev }),
-    400,
-  );
-  assert.equal(
     await post(b, "tasks", { op: "publish", id: y, rev: rejected.rev }),
     400,
   );
@@ -169,20 +165,13 @@ try {
   await b.waitForSelector(".review.pass");
   assert.equal((await list(b))[0].git.approved, git.commit);
   await b.click('nav [data-nav="4"]');
-  assert.ok(await control("publish").isDisabled());
-  assert.equal(
-    await post(b, "tasks", {
-      op: "publish",
-      id: y,
-      rev: (await list(b))[0].rev,
-    }),
-    400,
-  );
-  await control("gate").click();
-  await b.waitForSelector(".gateStatus.ready");
+  assert.ok(await control("publish").isEnabled());
+  assert.equal(await control("publish").innerText(), "发布正式版");
+  assert.equal(await control("gate").count(), 0);
+  assert.equal((await list(b))[0].gate, null);
   const official = base + "/business/" + selected;
   assert.equal((await b.request.get(official)).status(), 404);
-  // A second publisher checks the same empty module before B goes live.
+  // A second publisher can independently release another feature.
   await a.reload();
   await a.selectOption("#chatModule", { label: mod });
   const other = await send(a, "isolated-history-race-" + suffix);
@@ -191,11 +180,19 @@ try {
     return post(a, "tasks", { op, id: other, rev: task.rev });
   };
   assert.equal(await decide("beta_pass"), 200);
-  assert.equal(await decide("gate"), 200);
+  const operations = [];
+  b.on("request", (r) => {
+    if (r.method() === "POST" && r.url() === base + "/api/tasks")
+      operations.push(r.postDataJSON().op);
+  });
   await control("publish").click();
   await b.waitForSelector(".review.merged");
   const published = (await list(b))[0];
   assert.ok(published.git.merged);
+  assert.deepEqual(operations, ["publish"]);
+  assert.equal(published.gate.commit, git.commit);
+  assert.equal(published.gate.module_id, Number(selected));
+  assert.ok(published.logs.some((l) => l.text.includes("发布门控通过")));
   assert.equal(await decide("publish"), 200);
   const feature = (task) => official + "?feature=" + task;
   assert.equal((await a.request.get(feature(y))).status(), 200);
@@ -227,18 +224,17 @@ try {
   await b.waitForSelector('.featureMenu [data-feature="' + other + '"]', {
     state: "detached",
   });
-  assert.equal(await decide("gate"), 200);
   assert.equal(await decide("publish"), 200);
   await b.waitForSelector('.featureMenu [data-feature="' + other + '"]');
   assert.ok(await opened.evaluate((node) => node.isConnected));
   await b.click('nav [data-nav="4"]');
   await control("withdraw").click();
-  await control("gate").waitFor();
+  await control("publish").waitFor();
   assert.equal((await a.request.get(feature(y))).status(), 404);
   assert.equal((await a.request.get(feature(other))).status(), 200);
   assert.equal(await decide("withdraw"), 200);
-  assert.ok(await control("publish").isDisabled());
-  await control("gate").click();
+  assert.ok(await control("publish").isEnabled());
+  assert.equal((await list(b))[0].gate, null);
   await control("publish").click();
   await control("withdraw").waitFor();
   assert.equal((await a.request.get(official)).status(), 200);
@@ -264,7 +260,6 @@ try {
     "retry",
     "beta_pass",
     "beta_fail",
-    "gate",
     "publish",
     "withdraw",
   ])
@@ -292,7 +287,7 @@ try {
   );
   assert.equal(
     await post(b, "tasks", {
-      op: "gate",
+      op: "publish",
       id: unlinked.id,
       rev: unlinked.rev + 1,
     }),
@@ -300,7 +295,12 @@ try {
   );
   await b.click('nav [data-nav="4"]');
   await b.waitForSelector("#target-" + unlinked.id);
+  const releaseUnlinked = b.locator(
+    '[data-id="' + unlinked.id + '"][data-action="publish"]',
+  );
+  assert.ok(await releaseUnlinked.isDisabled());
   await b.selectOption("#target-" + unlinked.id, selected);
+  assert.ok(await releaseUnlinked.isEnabled());
   assert.equal(await b.locator(".releaseFields input").count(), 0);
   assert.equal(
     await b
@@ -310,8 +310,7 @@ try {
       .innerText(),
     "测试功能 " + unlinked.id,
   );
-  await b.click('[data-id="' + unlinked.id + '"][data-action="gate"]');
-  await b.click('[data-id="' + unlinked.id + '"][data-action="publish"]');
+  await releaseUnlinked.click();
   await b.click('.releaseActions [data-feature="' + unlinked.id + '"]');
   assert.equal(
     await b.innerText('.featureMenu [aria-current="page"]'),

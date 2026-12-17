@@ -309,7 +309,7 @@ async fn action(
     Json(a): Json<Action>,
 ) -> Api<Json<i64>> {
     let permission = match a.op.as_str() {
-        "gate" | "publish" | "withdraw" => 4,
+        "publish" | "withdraw" => 4,
         "beta_pass" | "beta_fail" => 6,
         _ => 0,
     };
@@ -319,8 +319,8 @@ async fn action(
     } else {
         None
     };
-    if a.module_id.is_some() && !matches!(a.op.as_str(), "ask" | "gate") {
-        return Err(err("仅发送消息或检查门控时可以选择业务模块"));
+    if a.module_id.is_some() && !matches!(a.op.as_str(), "ask" | "publish") {
+        return Err(err("仅发送消息或发布时可以选择业务模块"));
     }
     let mut t = if a.id == 0 && a.op == "ask" {
         Task {
@@ -373,14 +373,14 @@ async fn action(
             t.gate = None;
             release::apply(&db, me.id, &mut t, op).await?;
         }
-        "gate" | "publish" if t.status == "done" && !t.published => {
+        "publish" if t.status == "done" && !t.published => {
             if let Some(module) = a.module_id {
                 if t.module_id.is_some_and(|id| id != module) {
                     return Err(err("不能更改已关联的业务模块"));
                 }
                 t.module_id = Some(module);
             }
-            release::gate(&db, &me, &mut t, a.op == "publish").await?;
+            release::publish(&db, &me, &mut t).await?;
         }
         "withdraw" if t.status == "done" && t.published => {
             t.published = false;

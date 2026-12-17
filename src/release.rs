@@ -218,7 +218,6 @@ pub enum Op {
     Commit,
     Pass,
     Fail,
-    Check,
     Publish,
 }
 
@@ -286,7 +285,7 @@ pub async fn backfill_names(
     Ok(())
 }
 
-pub async fn gate(db: &Db, me: &super::access::Member, t: &mut Task, publish: bool) -> Api<()> {
+pub async fn publish(db: &Db, me: &super::access::Member, t: &mut Task) -> Api<()> {
     let module_id = t.module_id.ok_or_else(|| err("请选择要发布到的业务模块"))?;
     let module = super::modules::business_context(db, me, module_id).await?;
     let html = t.html.trim().to_ascii_lowercase();
@@ -312,18 +311,15 @@ pub async fn gate(db: &Db, me: &super::access::Member, t: &mut Task, publish: bo
         commit: v.commit.clone(),
         label,
     };
-    if publish && t.gate.as_ref() != Some(&candidate) {
-        return Err(err("请先检查当前功能的发布门控"));
-    }
-    apply(db, me.id, t, if publish { Op::Publish } else { Op::Check }).await?;
+    // Repo::merge checks the approved tree and main under the Git write lock.
+    // Persist the gate record only after that check and the merge succeed.
+    apply(db, me.id, t, Op::Publish).await?;
     t.gate = Some(candidate);
-    if publish {
-        t.published = true;
-        t.log(&format!(
-            "正式版已发布至「{}」",
-            module["name"].as_str().unwrap_or_default()
-        ));
-    }
+    t.published = true;
+    t.log(&format!(
+        "正式版已发布至「{}」",
+        module["name"].as_str().unwrap_or_default()
+    ));
     Ok(())
 }
 
@@ -377,9 +373,6 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
                     v.commit.clone()
                 };
             }
-            Op::Check => {
-                repo.check(&v, &html)?;
-            }
             Op::Publish => repo.merge(&mut v, &html)?,
             _ => {}
         }
@@ -399,8 +392,10 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
         Op::Commit => format!("自动提交 {} · {}", t.git.branch, &t.git.commit[..8]),
         Op::Pass => "BETA 测试通过".into(),
         Op::Fail => "BETA 测试未通过，保留功能分支".into(),
-        Op::Check => format!("发布门控通过 · {}", &t.git.commit[..8]),
-        Op::Publish => format!("已合并到 main · {}", &t.git.merged[..8]),
+        Op::Publish => {
+            t.log(&format!("发布门控通过 · {}", &t.git.commit[..8]));
+            format!("已合并到 main · {}", &t.git.merged[..8])
+        }
     };
     t.log(&event);
     Ok(())
