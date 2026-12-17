@@ -858,14 +858,6 @@ dialog p {
   padding: 12px 18px;
   border-radius: 10px;
 }
-@media (min-width: 901px) {
-  .collapse aside {
-    display: none;
-  }
-  .collapse section {
-    margin: 0;
-  }
-}
 @media (max-width: 1250px) {
   body {
     --side: 224px;
@@ -917,23 +909,6 @@ dialog p {
   }
   .workspace {
     grid-template-columns: 1.12fr 1fr;
-  }
-}
-@media (max-width: 900px) {
-  aside {
-    display: none;
-  }
-  .mobile aside {
-    display: flex;
-    top: 65px;
-    box-shadow: 0 0 0 100vw #10143133;
-  }
-  .mobile header {
-    position: relative;
-    z-index: 4;
-  }
-  section {
-    margin: 0;
   }
 }
 @media (max-width: 720px) {
@@ -1923,10 +1898,10 @@ body footer {
     overflow: auto;
   }
 }
+.rail .mobileNew {
+  display: flex;
+}
 @media (max-width: 900px) {
-  .mobileNew {
-    display: flex;
-  }
   .conversation .mobileNew {
     color: var(--chatBlue);
   }
@@ -2146,7 +2121,7 @@ dialog #applyThread.danger {
 .conversation .tools .add {
   order: -1;
 }
-@container (max-width:540px) {
+@container (max-width:435px) {
   .conversation .tools {
     flex-wrap: wrap;
     gap: 5px;
@@ -2771,5 +2746,268 @@ a:focus-visible {
   }
   header #health.offline {
     white-space: nowrap;
+  }
+}
+
+/* Keep platform navigation available alongside the workspace. */
+aside {
+  scrollbar-width: thin;
+}
+@media (min-width: 620px) and (max-width: 900px) {
+  body,
+  body.conversation {
+    --side: clamp(184px, 27vw, 208px);
+  }
+  body aside {
+    padding: 0 9px;
+  }
+  body .brand {
+    padding: 15px 9px 16px;
+    font-size: 23px;
+  }
+  body .brand svg {
+    width: 30px;
+    height: 30px;
+  }
+  body nav button {
+    height: 35px;
+    gap: 6px;
+    padding: 0 7px;
+    font-size: 13px;
+  }
+  body nav svg {
+    width: 16px;
+  }
+  body nav .moduleTag {
+    font-size: 10px;
+    padding: 2px 4px;
+  }
+  body footer {
+    font-size: 12px;
+    padding: 12px 6px;
+  }
+  #threads {
+    margin-top: 12px;
+    min-height: 134px;
+  }
+  .threadTools {
+    padding-top: 12px;
+  }
+  #threads .fresh {
+    height: 36px;
+    font-size: 13px;
+    padding: 0 9px;
+  }
+  .thread {
+    font-size: 13px;
+    padding: 8px;
+  }
+  .dateGroup {
+    padding-top: 7px;
+  }
+  header {
+    padding: 0 13px;
+    gap: 11px;
+  }
+  header .crumb {
+    display: none;
+  }
+  #bell {
+    padding: 0 6px;
+    border: 0;
+  }
+  #bell.unread:after {
+    right: 5px;
+  }
+  .threadHead {
+    min-height: 48px;
+    padding: 8px 14px;
+    gap: 9px;
+  }
+  .conversation .startChat {
+    padding: 12px 4% 5vh;
+  }
+  .conversation .welcome {
+    padding: 29px 24px 63px;
+    background-position:
+      center,
+      20% 58%;
+    background-size:
+      cover,
+      115% auto;
+  }
+  .conversation .welcome h3 {
+    font-size: 24px;
+  }
+  .welcome p {
+    font-size: 14px;
+  }
+  .conversation .composer {
+    padding: 14px 10px 10px;
+    margin-bottom: 14px;
+  }
+  .conversation .tools {
+    gap: 5px;
+  }
+  .tools .templateChip {
+    font-size: 12px;
+    padding: 0 8px;
+  }
+  .modulePicker {
+    max-width: 34%;
+  }
+  .starters {
+    margin-top: 14px;
+  }
+  .starters button {
+    padding: 7px 10px;
+  }
+  .lastPlans {
+    margin-top: 14px;
+  }
+  .tabs {
+    gap: 11px;
+    flex-wrap: wrap;
+  }
+  .tabs svg {
+    display: none;
+  }
+  .tabs button {
+    font-size: 13px;
+    padding: 2px 1px 9px;
+  }
+  .records,
+  #management {
+    padding: 10px 14px;
+  }
+  .model {
+    padding: 15px;
+  }
+  .actions {
+    flex-wrap: wrap;
+  }
+}
+body.rail {
+  --side: 54px;
+}
+body.rail aside {
+  padding: 0 6px;
+}
+body.rail .brand {
+  padding: 16px 0;
+  justify-content: center;
+  gap: 0;
+  font-size: 0;
+}
+body.rail .brand svg {
+  width: 29px;
+  height: 29px;
+}
+body.rail nav button {
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+}
+body.rail nav svg {
+  width: 19px;
+  height: 19px;
+}
+body.rail aside :is(.moduleTag, .navName, footer, #threads) {
+  display: none;
+}
+@media (max-width: 619px) {
+  body.rail,
+  body.mobile {
+    --side: 48px;
+  }
+  body.mobile aside {
+    top: 65px;
+    width: min(224px, 85vw);
+    box-shadow: 0 0 0 100vw #10143133;
+  }
+  body.mobile header {
+    position: relative;
+    z-index: 4;
+    background: white;
+  }
+  header {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  header #menu {
+    margin: 0;
+  }
+  header #health:not(.offline) {
+    font-size: 0;
+    padding: 0;
+    gap: 0;
+    background: none;
+  }
+  .conversation .mobileNew {
+    color: var(--purple);
+  }
+  .threadHead {
+    gap: 6px;
+    padding: 8px;
+    min-height: 46px;
+  }
+  .conversation .startChat {
+    padding-inline: 10px;
+  }
+  .conversation .welcome {
+    padding-inline: 14px;
+  }
+  .conversation .welcome h3 {
+    font-size: clamp(17px, 5vw, 23px);
+  }
+  .welcome p {
+    font-size: clamp(11px, 3vw, 13px);
+  }
+  .records {
+    padding: 8px 12px;
+  }
+  .starters {
+    gap: 4px;
+  }
+  .starters button {
+    padding: 7px 6px;
+  }
+  .chat .bar {
+    padding: 0;
+    gap: 4px;
+  }
+  .chat .bar > * {
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  .fields {
+    grid-template-columns: 1fr;
+  }
+  #models {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 400px) {
+  .starters svg,
+  .templateChip svg,
+  .threadHead .crew .robot:not(:first-child) {
+    display: none;
+  }
+  .tools .templateChip {
+    padding: 0 5px;
+  }
+  .conversation .tools {
+    gap: 2px;
+  }
+  .conversation .welcome {
+    background-position:
+      center,
+      0 57%;
+  }
+  .conversation .messages {
+    padding: 9px;
+  }
+  .modelhead {
+    flex-wrap: wrap;
   }
 }

@@ -56,13 +56,27 @@ try {
     await page.check("#remember");
     await page.click("#submit");
     await page.waitForSelector('#health:text("本机服务正常")');
+    await page.setViewportSize({ width: 717, height: 709 });
     for (let i = 0; i < 7; i++) {
       await page.click('nav button[data-nav="' + i + '"]');
+      assert.ok(await page.isVisible("nav .active .navName"));
+      assert.ok(
+        await page.evaluate(
+          () =>
+            document.querySelector("aside").getBoundingClientRect().right <=
+              document.querySelector("main").getBoundingClientRect().left &&
+            document.documentElement.scrollWidth === 717,
+        ),
+      );
       assert.equal(
         await page.innerText("#page"),
         await page.innerText("nav .active .navName"),
       );
     }
+    await page.click("#menu");
+    assert.ok(await page.isVisible("nav .active svg"));
+    assert.ok(!(await page.isVisible("nav .active .navName")));
+    await page.click("#menu");
     await page.click('nav [data-nav="3"]');
     await page.waitForSelector(".model");
     assert.equal(await page.locator(".model").count(), 4);
@@ -76,6 +90,7 @@ try {
       "更改尚未保存",
     );
     await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.isVisible("nav .active svg"));
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth),
       390,

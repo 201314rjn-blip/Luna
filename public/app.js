@@ -926,11 +926,21 @@ function render() {
     $("textarea").setSelectionRange(pos, pos);
   }
 }
+const phone = matchMedia("(max-width:619px)");
+function updateNavigation() {
+  const compact = phone.matches
+    ? !document.body.classList.contains("mobile")
+    : document.body.classList.contains("collapse");
+  document.body.classList.toggle("rail", compact);
+  $("#menu").setAttribute("aria-expanded", String(!compact));
+  $("#menu").title = compact ? "展开导航" : "收起为图标栏";
+}
+phone.addEventListener("change", updateNavigation);
+updateNavigation();
 function navigate(n) {
   if (!can(n)) return;
   page = n;
   if (page === 2) localStorage["read-" + me.id] = Date.now();
-  document.body.classList.remove("mobile");
   render();
 }
 let refreshing = 0;
@@ -1068,8 +1078,10 @@ document.onclick = (e) => {
   if (!b) return;
   const d = b.dataset,
     t = tasks.find((t) => t.id === id);
-  if (b.id === "menu")
-    document.body.classList.toggle(innerWidth <= 900 ? "mobile" : "collapse");
+  if (b.id === "menu") {
+    document.body.classList.toggle(phone.matches ? "mobile" : "collapse");
+    updateNavigation();
+  }
   if (d.nav != null) navigate(+d.nav);
   if (d.role != null)
     modal(
