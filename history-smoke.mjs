@@ -50,13 +50,43 @@ const send = async (p, msg) => {
 };
 try {
   await login(a, "test-admin", "IsolatedTest!123");
+  const mod = "module-" + suffix;
+  assert.equal(
+    await post(a, "modules", {
+      kind: "business",
+      name: mod,
+      description: "客户跟进记录",
+      roles: [],
+    }),
+    204,
+  );
   assert.equal(
     await post(a, "admin", { op: "create", role: 1, username: user, password }),
     204,
   );
   await login(b, user, password);
   assert.deepEqual(await list(b), []);
+  const choices = await b
+    .locator("#chatModule option")
+    .evaluateAll((options) => options.map((o) => o.value));
+  assert.ok(choices.filter(Boolean).every((i) => Number(i) >= 7));
+  for (let module_id = 0; module_id < 7; module_id++) {
+    assert.equal(
+      await post(b, "tasks", {
+        id: 0,
+        op: "ask",
+        msg: "isolated-history-invalid",
+        rev: 0,
+        module_id,
+      }),
+      400,
+    );
+  }
+  assert.deepEqual(await list(b), []);
+  const [selected] = await b.selectOption("#chatModule", { label: mod });
   const x = await send(b, "isolated-history-" + suffix);
+  assert.equal(await b.inputValue("#chatModule"), selected);
+  assert.equal(await b.innerText(".linkedModule"), mod);
   const edit = async (op) => {
     await b.click(".threadMore");
     await b.click('[data-edit="' + op + '"]');
@@ -74,6 +104,7 @@ try {
   const y = await send(b, "补充功能");
   const versions = await list(b);
   assert.equal(versions.length, 2);
+  assert.ok(versions.every((t) => t.module_id === Number(selected)));
   assert.ok(
     versions.every(
       (t) => t.title === renamed && t.pinned && t.conversation === x,
@@ -110,11 +141,15 @@ try {
   await b.waitForSelector(".thread");
   assert.equal(await b.innerText(".dateGroup"), "置顶");
   await b.click(".thread");
+  assert.equal(await b.inputValue("#chatModule"), selected);
+  await b.selectOption("#chatModule", "");
+  await send(b, "取消关联");
+  assert.equal((await list(b))[0].module_id, null);
   await edit("unpin");
   await b.waitForSelector('.dateGroup:text("今天")');
   await edit("delete");
   await b.click("#cancel");
-  assert.equal((await list(b)).length, 2);
+  assert.equal((await list(b)).length, 3);
   await edit("delete");
   await b.click("#applyThread");
   await b.waitForSelector(".noThreads");

@@ -142,6 +142,26 @@ try {
   await p.selectOption("#group", { label: "协作成员" });
   await confirm();
   await q.waitForSelector('nav [data-nav="0"]');
+  const restricted = Number(
+    await p
+      .locator("nav button")
+      .filter({ hasText: mod })
+      .getAttribute("data-nav"),
+  );
+  assert.equal(
+    await q.locator('#chatModule option[value="' + restricted + '"]').count(),
+    0,
+  );
+  assert.equal(
+    await api(q, "/api/tasks", {
+      op: "ask",
+      id: 0,
+      rev: 0,
+      msg: "isolated-history-denied",
+      module_id: restricted,
+    }),
+    403,
+  );
   assert.equal(await api(q, "/api/models"), 403);
   await row().locator("[data-manage=reset]").click();
   await p.fill("#newPass", next);
