@@ -158,62 +158,277 @@ function route(id) {
   const hash = id === null ? "" : "#app/" + id;
   if (location.hash !== hash) history.pushState(null, "", "/" + hash);
 }
-function showDesktop() {
-  if (!user) return;
-  active = null;
-  $("#window").hidden = true;
-  $("#desktop").hidden = false;
-  if (document.body.classList.contains("expanded")) maximize(false);
-  document.title = "Luna OS · 桌面";
-  route(null);
+const stage = $("#frames");
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+let layer = 0;
+let watchId, lastFocus;
+// Sandboxed business pages cannot forward pointer events. Focus can move
+// between two nested frames without a blur event on either outer document.
+function trackFrameFocus() {
+  const focused = document.activeElement;
+  if (focused !== lastFocus) {
+    lastFocus = focused;
+    if (focused?.parentElement?.classList.contains("appWindow")) {
+      const entry = windows.get(Number(focused.parentElement.dataset.app));
+      if (
+        entry?.frame === focused &&
+        focused.contentDocument?.activeElement?.tagName === "IFRAME"
+      )
+        raise(entry);
+    }
+  }
+  watchId = requestAnimationFrame(trackFrameFocus);
+}
+function bounds() {
+  const width = stage.clientWidth,
+    height = stage.clientHeight;
+  return {
+    width,
+    height,
+    minW: Math.min(width, 320),
+    minH: Math.min(height, 240),
+  };
+}
+function place(w, r, remember = true) {
+  const { width, height, minW, minH } = bounds();
+  const sizeX = clamp(r.width, minW, width),
+    sizeY = clamp(r.height, minH, height);
+  const box = {
+    left: clamp(r.left, 0, width - sizeX),
+    top: clamp(r.top, 0, height - sizeY),
+    width: sizeX,
+    height: sizeY,
+  };
+  for (const [name, n] of Object.entries(box)) w.node.style[name] = n + "px";
+  w.box = box;
+  if (remember) w.preferred = box;
+}
+function initialBox() {
+  const { width, height } = bounds();
+  const x = Math.min(width * 0.26, Math.max(0, width - 360));
+  const y = Math.min(height * 0.18, Math.max(0, height - 310));
+  const n = [0, 3, 1, 2][visibleWindows().length % 4];
+  return {
+    left: x * (0.12 + n * 0.25),
+    top: y * (0.12 + n * 0.25),
+    width: width - x,
+    height: height - y,
+  };
+}
+new ResizeObserver(() => {
+  for (const w of windows.values()) place(w, w.preferred, false);
+}).observe(stage);
+function visibleWindows() {
+  return [...windows.values()].filter((w) => !w.node.hidden);
+}
+function setActive(w) {
+  lastFocus = document.activeElement;
+  active = w?.id ?? null;
+  for (const entry of windows.values())
+    entry.node.classList.toggle("active", w === entry);
+  document.body.classList.toggle("expanded", !!w?.maximized);
+  document.title = w ? w.frame.title + " · Luna OS" : "Luna OS · 桌面";
+  const multiple = visibleWindows().length > 1;
+  $("#arrange").hidden = !multiple;
+  if (!multiple || !w) {
+    cancelAnimationFrame(watchId);
+    watchId = null;
+  } else if (!watchId) {
+    watchId = requestAnimationFrame(trackFrameFocus);
+  }
+  route(active);
   renderDock();
 }
-function pinState() {
-  const pinned = pins.includes(active);
-  const b = $("#pin");
+function raise(w) {
+  if (
+    !w.node.isConnected ||
+    w.node.hidden ||
+    active === w.id ||
+    stage.classList.contains("peek")
+  )
+    return;
+  // Changing DOM order would reload the iframe and discard unfinished edits.
+  w.node.style.zIndex = String(++layer);
+  setActive(w);
+}
+function showDesktop() {
+  if (!user) return;
+  stage.classList.add("peek");
+  setActive(null);
+}
+function dismissWindow(w, close) {
+  if (close) {
+    w.node.remove();
+    windows.delete(w.id);
+  } else w.node.hidden = true;
+  const next = visibleWindows().sort(
+    (a, b) => b.node.style.zIndex - a.node.style.zIndex,
+  )[0];
+  setActive(active === null ? null : next);
+}
+function pinState(w) {
+  const pinned = pins.includes(w.id);
+  const b = w.node.querySelector(".pin");
   b.setAttribute("aria-pressed", String(pinned));
   b.title = pinned ? "从 Dock 取消固定" : "固定到 Dock";
   b.setAttribute("aria-label", b.title);
 }
-function maximize(state) {
-  document.body.classList.toggle("expanded", state);
-  const b = $("#maximize");
+function maximize(w, state) {
+  w.maximized = state;
+  w.node.classList.toggle("maximized", state);
+  const b = w.node.querySelector(".maximize");
   b.title = state ? "还原窗口" : "最大化";
   b.setAttribute("aria-label", b.title);
   b.innerHTML = icon(state ? "minimize-2" : "maximize-2");
+  if (w.id === active) document.body.classList.toggle("expanded", state);
   draw();
+}
+function arrange() {
+  const list = visibleWindows();
+  if (list.length < 2) return;
+  const { width, height, minW, minH } = bounds();
+  const gap = 8;
+  const maxCols = Math.floor((width + gap) / (minW + gap)),
+    maxRows = Math.floor((height + gap) / (minH + gap));
+  if (maxCols * maxRows < list.length)
+    return notify("空间不足，请先最小化部分窗口");
+  const cols = clamp(
+    Math.max(
+      width >= height ? 2 : 1,
+      Math.round(Math.sqrt((list.length * width) / Math.max(height, 1) / 1.5)),
+    ),
+    Math.ceil(list.length / maxRows),
+    Math.min(list.length, maxCols),
+  );
+  const rows = Math.ceil(list.length / cols);
+  const pad = Math.max(
+    0,
+    Math.min(
+      10,
+      (width + gap - (minW + gap) * cols) / 2,
+      (height + gap - (minH + gap) * rows) / 2,
+    ),
+  );
+  const h = (height - 2 * pad + gap) / rows;
+  stage.classList.remove("peek");
+  list.forEach((w, i) => {
+    if (w.maximized) maximize(w, false);
+    const row = Math.floor(i / cols),
+      count = Math.min(cols, list.length - row * cols);
+    const size = (width - 2 * pad + gap) / count;
+    place(w, {
+      left: pad + (i % cols) * size,
+      top: pad + row * h,
+      width: size - gap,
+      height: h - gap,
+    });
+  });
+  if (active === null) raise(list.at(-1));
+}
+function manipulate(w, e) {
+  if (
+    e.button !== 0 ||
+    !e.isPrimary ||
+    w.maximized ||
+    e.target.closest("button")
+  )
+    return;
+  const handle = e.target.closest(".titlebar,.grip");
+  if (!handle) return;
+  const edge = handle.dataset.edge || "";
+  const start = w.box;
+  const right = start.left + start.width,
+    bottom = start.top + start.height;
+  handle.setPointerCapture(e.pointerId);
+  stage.classList.add("movingWindow");
+  handle.onpointermove = (event) => {
+    if (event.pointerId !== e.pointerId) return;
+    const dx = event.clientX - e.clientX,
+      dy = event.clientY - e.clientY;
+    const { width, height, minW, minH } = bounds();
+    const box = { ...start };
+    if (!edge) {
+      box.left += dx;
+      box.top += dy;
+    }
+    if (edge.includes("w")) {
+      box.left = clamp(start.left + dx, 0, right - minW);
+      box.width = right - box.left;
+    }
+    if (edge.includes("n")) {
+      box.top = clamp(start.top + dy, 0, bottom - minH);
+      box.height = bottom - box.top;
+    }
+    if (edge.includes("e"))
+      box.width = clamp(start.width + dx, minW, width - start.left);
+    if (edge.includes("s"))
+      box.height = clamp(start.height + dy, minH, height - start.top);
+    place(w, box);
+  };
+  handle.onlostpointercapture = () => {
+    handle.onpointermove = handle.onlostpointercapture = null;
+    stage.classList.remove("movingWindow");
+  };
+}
+function createWindow(m) {
+  const node = $("#windowTemplate").content.firstElementChild.cloneNode(true);
+  const frame = node.querySelector("iframe"),
+    bar = node.querySelector(".titlebar");
+  const w = { id: m.id, node, frame, maximized: false };
+  node.dataset.app = m.id;
+  node.setAttribute("aria-label", m.name);
+  node.querySelector(".appTitle").innerHTML =
+    tile(m) + "<strong>" + esc(m.name) + "</strong>";
+  pinState(w);
+  for (const edge of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) {
+    const h = document.createElement("span");
+    h.className = "grip";
+    h.dataset.edge = edge;
+    node.append(h);
+  }
+  node.onpointerdown = (e) => {
+    raise(w);
+    manipulate(w, e);
+  };
+  node.onfocusin = () => raise(w);
+  const toggle = () => maximize(w, !w.maximized);
+  bar.ondblclick = (e) => {
+    if (!e.target.closest("button")) toggle();
+  };
+  bar.querySelector(".maximize").onclick = toggle;
+  bar.querySelector(".minimize").onclick = () => dismissWindow(w, false);
+  bar.querySelector(".close").onclick = () => dismissWindow(w, true);
+  bar.querySelector(".pin").onclick = () => {
+    pins = pins.includes(m.id)
+      ? pins.filter((id) => id !== m.id)
+      : [...pins, m.id];
+    save("pins", pins);
+    pinState(w);
+    renderDock();
+    notify(pins.includes(m.id) ? "已固定到 Dock" : "已取消固定");
+  };
+  place(w, initialBox());
+  frame.title = m.name;
+  frame.src = "/workspace?app=" + m.id;
+  windows.set(m.id, w);
+  stage.append(node);
+  return w;
 }
 function openApp(id, detail) {
   const m = moduleFor(id);
   if (!m) return;
   $("#panel").close();
-  active = id;
-  route(id);
-  $("#desktop").hidden = true;
-  $("#window").hidden = false;
-  $("#window").setAttribute("aria-label", m.name);
-  document.title = m.name + " · Luna OS";
-  $("#appTitle").innerHTML = tile(m) + "<strong>" + esc(m.name) + "</strong>";
-  pinState();
-  for (const [key, w] of windows) w.frame.hidden = key !== id;
-  let w = windows.get(id);
-  if (!w) {
-    const frame = document.createElement("iframe");
-    frame.title = m.name;
-    frame.src = "/workspace?app=" + id;
-    w = { frame, detail };
-    windows.set(id, w);
-    $("#frames").append(frame);
-  } else {
-    if (detail) w.detail = detail;
-    activate(id);
-  }
-  renderDock();
+  stage.classList.remove("peek");
+  const w = windows.get(id) || createWindow(m);
+  w.node.hidden = false;
+  if (detail) w.detail = detail;
+  raise(w);
+  activate(id);
 }
 // Each same-origin app owns its DOM, dialogs and drafts. Business content stays sandboxed inside it.
 function activate(id) {
   const entry = windows.get(id);
-  if (!entry?.ready || id !== active) return;
+  if (!entry?.ready || entry.node.hidden) return;
   const detail = entry.detail;
   entry.detail = null;
   const app = entry.frame.contentWindow;
@@ -224,12 +439,17 @@ window.lunaDesk = {
   ready(id, source) {
     const entry = windows.get(id);
     if (entry?.frame.contentWindow !== source) return;
+    // Events inside the app do not bubble into the desktop. Listen without
+    // intercepting the click, so the first press can also operate its target.
+    source.addEventListener("pointerdown", () => raise(entry), true);
+    source.addEventListener("focusin", () => raise(entry), true);
     entry.ready = true;
     if (entry.detail) activate(id);
   },
   open: openApp,
   search: showSearch,
-  visible: (id) => active === id,
+  visible: (id) =>
+    !stage.classList.contains("peek") && windows.get(id)?.node.hidden === false,
   desktop: showDesktop,
 };
 function followRoute() {
@@ -348,9 +568,7 @@ async function sync() {
       user = session;
       for (const [id, entry] of windows)
         if (!moduleFor(id)) {
-          entry.frame.remove();
-          windows.delete(id);
-          if (active === id) showDesktop();
+          dismissWindow(entry, true);
         }
       if ($("#panel").open) $("#panel").close();
       renderDesktop();
@@ -372,26 +590,8 @@ async function sync() {
     setTimeout(sync, document.hidden ? 12000 : 3000);
   }
 }
-$("#home").onclick = $("#minimize").onclick = showDesktop;
-$("#maximize").onclick = () =>
-  maximize(!document.body.classList.contains("expanded"));
-$("#titlebar").ondblclick = (e) => {
-  if (!e.target.closest("button")) $("#maximize").click();
-};
-$("#close").onclick = () => {
-  windows.get(active).frame.remove();
-  windows.delete(active);
-  showDesktop();
-};
-$("#pin").onclick = () => {
-  pins = pins.includes(active)
-    ? pins.filter((id) => id !== active)
-    : [...pins, active];
-  save("pins", pins);
-  pinState();
-  renderDock();
-  notify(pins.includes(active) ? "已固定到 Dock" : "已取消固定");
-};
+$("#home").onclick = showDesktop;
+$("#arrange").onclick = arrange;
 $("#search").onclick = showSearch;
 $("#themes").onclick = () =>
   panel(
