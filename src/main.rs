@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 mod access;
 use access::Member;
@@ -228,7 +228,7 @@ async fn save(db: &Client, owner: i32, t: &mut Task) -> Api<()> {
 }
 async fn run(db: Db, owner: i32, mut t: Task) {
     while t.status == "running" {
-        let result = tokio::time::timeout(Duration::from_secs(300), model(&db, &t))
+        let result = tokio::time::timeout(deepseek::step_timeout(&t), model(&db, &t))
             .await
             .unwrap_or_else(|_| Err("执行超时".into()))
             .and_then(|s| t.advance(&s));
