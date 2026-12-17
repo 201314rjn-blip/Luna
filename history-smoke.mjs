@@ -203,18 +203,34 @@ try {
   assert.match(await (await a.request.get(official)).text(), /isolated/);
   await b.click('nav [data-nav="' + selected + '"]');
   await b.frameLocator(".businessPage iframe").getByText("isolated").waitFor();
-  await b.click('.featureList [data-feature="' + other + '"]');
+  assert.equal(
+    await b.locator("main [data-feature],main .officialBar").count(),
+    0,
+  );
+  await b.click('.featureMenu [data-feature="' + other + '"]');
   assert.ok(
     (await b.getAttribute(".businessPage iframe", "src")).endsWith(
       "?feature=" + other,
     ),
   );
-  await b.click('.featureList [data-feature="' + y + '"]');
+  await b.click('.featureMenu [data-feature="' + y + '"]');
   assert.ok(
     (await b.getAttribute(".businessPage iframe", "src")).endsWith(
       "?feature=" + y,
     ),
   );
+  const opened = await b.locator(".businessPage iframe").elementHandle();
+  await b.click('nav [data-nav="' + selected + '"]');
+  assert.equal(await b.locator(".featureMenu").count(), 0);
+  await b.click('nav [data-nav="' + selected + '"]');
+  assert.equal(await decide("withdraw"), 200);
+  await b.waitForSelector('.featureMenu [data-feature="' + other + '"]', {
+    state: "detached",
+  });
+  assert.equal(await decide("gate"), 200);
+  assert.equal(await decide("publish"), 200);
+  await b.waitForSelector('.featureMenu [data-feature="' + other + '"]');
+  assert.ok(await opened.evaluate((node) => node.isConnected));
   await b.click('nav [data-nav="4"]');
   await control("withdraw").click();
   await control("gate").waitFor();
@@ -290,7 +306,7 @@ try {
   await b.click('[data-id="' + unlinked.id + '"][data-action="publish"]');
   await b.click('.releaseActions [data-feature="' + unlinked.id + '"]');
   assert.equal(
-    await b.innerText('.featureList [aria-pressed="true"]'),
+    await b.innerText('.featureMenu [aria-current="page"]'),
     "独立功能",
   );
   assert.equal((await a.request.get(feature(y))).status(), 200);

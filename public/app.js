@@ -807,7 +807,7 @@ function releaseRow(t) {
   const fields =
     page === 4 && !t.published && pass && (target || canBind)
       ? `<div class="releaseFields">${canBind ? `<label>发布到<select id="target-${t.id}"><option value="">请选择业务模块</option>${options.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select></label>` : ""}
-     <label>公开功能名<input maxlength="40" id="label-${t.id}" value="${esc(t.gate?.label || "功能 #" + t.id)}"></label></div>`
+     <label>菜单名称（公开）<input maxlength="40" id="label-${t.id}" value="${esc(t.gate?.label || "功能 #" + t.id)}"></label></div>`
       : "";
   const state = v.merged
     ? "merged"
@@ -999,18 +999,34 @@ async function loadComponents() {
   }
 }
 const selectedFeatures = new Map();
-function businessPage(m) {
-  const features = m.releases || [];
-  const active =
-    features.find((r) => r.id === selectedFeatures.get(m.id)) || features[0];
-  if (active) selectedFeatures.set(m.id, active.id);
-  const url = "/business/" + m.id + "?feature=" + active?.id;
-  const content = active
-    ? `<div class="featureList">${features.map((r) => `<button data-nav="${m.id}" data-feature="${r.id}" aria-pressed="${active.id === r.id}" title="任务 #${r.id}">${esc(r.label)}</button>`).join("")}</div>
-       <div class="officialBar"><strong>正式版 · ${esc(active.version.slice(0, 8))}</strong><a href="${url}" target="_blank" rel="noopener">独立打开 ↗</a></div>
-       <iframe title="${esc(active.label)}正式版" sandbox="allow-scripts" src="${url}"></iframe>`
-    : '<div class="empty">此模块暂无正式版</div>';
-  return `<article class="card businessPage"><h2>${icon("blocks")}模块说明 ${moduleTag(m.kind)}</h2><p>${esc(m.description || "暂无说明")}</p>${content}</article>`;
+let foldedModule = null;
+function activeFeature(m) {
+  return (
+    m?.releases?.find((r) => r.id === selectedFeatures.get(m.id)) ||
+    m?.releases?.[0]
+  );
+}
+function renderNavigation() {
+  $("nav").innerHTML = me.modules
+    .map(({ id: i, name, kind, releases }) => {
+      const hasMenu = kind === "business" && releases?.length;
+      const open = hasMenu && page === i && foldedModule !== i;
+      const toggle = hasMenu ? `aria-expanded="${!!open}"` : "";
+      const parent = `<button title="${esc(name)}" data-nav="${i}" ${toggle} class="${page === i ? "active" : ""}">${icon(icons[i] || "blocks")}<span class="navName">${esc(name)}</span>${moduleTag(kind)}</button>`;
+      if (!open) return parent;
+      return (
+        parent +
+        `<div class="featureMenu" role="group" aria-label="${esc(name)}功能">${releases.map((r) => `<button data-feature="${r.id}" ${selectedFeatures.get(i) === r.id ? 'aria-current="page"' : ""} title="${esc(r.label)} · #${r.id}"><span class="navName">${esc(r.label)}</span></button>`).join("")}</div>`
+      );
+    })
+    .join("");
+  window.lucide?.createIcons();
+}
+function businessPage(m, active) {
+  if (!active)
+    return `<article class="card businessPage"><h2>${icon("blocks")}模块说明 ${moduleTag(m.kind)}</h2><p>${esc(m.description || "暂无说明")}</p><div class="empty">此模块暂无正式版</div></article>`;
+  const url = "/business/" + m.id + "?feature=" + active.id;
+  return `<article class="businessPage liveFeature"><iframe title="${esc(active.label)}正式版" sandbox="allow-scripts" src="${url}"></iframe></article>`;
 }
 function render() {
   const t = tasks.find((x) => x.id === id),
@@ -1024,7 +1040,16 @@ function render() {
   if (!me) return;
   if (!can(page)) page = me.modules[0]?.id ?? -1;
   const current = me.modules.find((m) => m.id === page);
-  $("#page").textContent = current?.name || "工作空间";
+  const feature = activeFeature(current);
+  if (feature) selectedFeatures.set(page, feature.id);
+  $("#page").textContent = feature?.label || current?.name || "工作空间";
+  $("header span.crumb").textContent = feature ? current.name : "工作空间";
+  $("#openFeature")?.remove();
+  if (feature)
+    $("#page").insertAdjacentHTML(
+      "afterend",
+      `<a id="openFeature" target="_blank" rel="noopener" title="独立打开 · 正式版 ${esc(feature.version.slice(0, 8))}" aria-label="独立打开" href="/business/${page}?feature=${feature.id}">${icon("external-link")}</a>`,
+    );
   $("#bell").hidden = !can(2);
   $("header .me").disabled = !can(3);
   const searching = document.activeElement?.id === "query",
@@ -1039,12 +1064,7 @@ function render() {
     window.lucide?.createIcons();
     return;
   }
-  $("nav").innerHTML = me.modules
-    .map(
-      ({ id: i, name, kind }) =>
-        `<button title="${esc(name)}" data-nav="${i}" class="${page === i ? "active" : ""}">${icon(icons[i] || "blocks")}<span class="navName">${esc(name)}</span>${moduleTag(kind)}</button>`,
-    )
-    .join("");
+  renderNavigation();
   $("#bell").classList.toggle(
     "unread",
     tasks.some(
@@ -1054,11 +1074,11 @@ function render() {
   const panelVisible =
     t && progressOpen && !matchMedia("(max-width:1000px)").matches;
   $("main").innerHTML =
-    (page === 0
+    (page === 0 || feature
       ? ""
       : `<div class="heading"><h1>${esc(current.name)}</h1></div>`) +
     (current.kind === "business"
-      ? businessPage(current)
+      ? businessPage(current, feature)
       : page === COMPONENTS
         ? '<div id="componentLibrary">正在加载组件…</div>'
         : page === 3
@@ -1127,6 +1147,7 @@ phone.addEventListener("change", updateNavigation);
 updateNavigation();
 function navigate(n) {
   if (!can(n)) return;
+  foldedModule = null;
   page = n;
   if (page === 2) cache["read-" + me.id] = Date.now();
   render();
@@ -1158,13 +1179,14 @@ async function refresh(force = false) {
     return;
   }
   if (me && JSON.stringify(me.modules) !== JSON.stringify(session.modules)) {
-    const previous = JSON.stringify(businessModule(page)?.releases);
+    const previous = JSON.stringify(activeFeature(businessModule(page)));
     me = session;
     if (
       page === 4 ||
-      previous !== JSON.stringify(businessModule(page)?.releases)
+      previous !== JSON.stringify(activeFeature(businessModule(page)))
     )
       render();
+    else renderNavigation();
   }
   if (!me) {
     me = session;
@@ -1293,7 +1315,30 @@ document.onclick = (e) => {
     document.body.classList.toggle(phone.matches ? "mobile" : "collapse");
     updateNavigation();
   }
-  if (d.feature) selectedFeatures.set(+d.nav, +d.feature);
+  if (b.closest("nav") && b.hasAttribute("aria-expanded")) {
+    const compact = document.body.classList.contains("rail");
+    if (compact) {
+      if (phone.matches) document.body.classList.add("mobile");
+      else document.body.classList.remove("collapse");
+      updateNavigation();
+    }
+    if (+d.nav === page) {
+      foldedModule = compact || foldedModule === page ? null : page;
+      renderNavigation();
+      return;
+    }
+  }
+  if (d.feature) {
+    const module = Number(d.nav ?? page);
+    if (phone.matches) {
+      document.body.classList.remove("mobile");
+      updateNavigation();
+    }
+    if (module === page && selectedFeatures.get(module) === +d.feature) return;
+    selectedFeatures.set(module, +d.feature);
+    navigate(module);
+    return;
+  }
   if (d.nav != null) navigate(+d.nav);
   if (d.role != null)
     modal(

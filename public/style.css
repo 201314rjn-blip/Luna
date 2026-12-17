@@ -1570,7 +1570,7 @@ nav .active .moduleTag {
 .businessPage {
   padding: 28px;
 }
-.gateStatus, .officialBar {
+.gateStatus {
   display: flex;
   align-items: center;
   gap: 6px 12px;
@@ -1583,11 +1583,11 @@ nav .active .moduleTag {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.gateStatus.ready, .officialBar {
+.gateStatus.ready {
   background: #eaf8f3;
   color: #176a52;
 }
-.releaseFields, .featureList {
+.releaseFields {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -1609,27 +1609,77 @@ nav .active .moduleTag {
   background: white;
   color: var(--ink);
 }
-.featureList button {
-  padding: 9px 14px;
-  border-radius: 10px;
+body:not(.rail) nav [aria-expanded]::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  margin-right: 3px;
+}
+body:not(.rail) nav [aria-expanded="true"]::after {
+  transform: rotate(45deg);
+}
+.rail .featureMenu {
+  display: none;
+}
+.featureMenu {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  padding-left: 9px;
+  margin: 2px 0 6px 17px;
+  border-left: 1px solid #dcdff0;
+  gap: 3px;
+}
+body nav .featureMenu button {
+  font-size: 13px;
+  height: 34px;
   color: #525c78;
-  background: #f3f4fd;
-  overflow-wrap: anywhere;
+  padding: 0 10px;
+  gap: 9px;
 }
-.featureList button[aria-pressed="true"] {
+.featureMenu button::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c0c5d8;
+}
+body nav .featureMenu button[aria-current] {
+  background: white;
+  color: #523cd0;
+  font-weight: 600;
+  box-shadow: 0 1px 5px #24214812;
+}
+.featureMenu [aria-current]::before {
   background: var(--purple);
-  color: white;
 }
-.officialBar {
-  justify-content: space-between;
-  margin: 16px 0 12px;
+header span.crumb {
+  max-width: 22vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#openFeature svg {
+  width: 16px;
+  height: 16px;
+}
+main:has(.liveFeature) {
+  max-width: none;
+  padding: 0;
+}
+.businessPage.liveFeature {
+  padding: 0;
+  border-radius: 0;
 }
 .businessPage iframe {
   display: block;
   width: 100%;
-  height: max(400px, 68dvh);
-  border-radius: 10px;
-  border: 1px solid #dddff1;
+  height: calc(100dvh - 65px);
+  border: none;
   background: white;
 }
 .businessPage p {
