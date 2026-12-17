@@ -1,6 +1,12 @@
 # Luna 本机工作台
 
-Windows 本机访问 [Luna](http://127.0.0.1:3780)。仅监听 IPv4 回环地址。业务服务用 Rust、Axum 和 tokio-postgres，前端为 HTML、CSS、JavaScript 和 Lucide 图标。npm 用于依赖管理及脚本，数据库由项目内的 PostgreSQL 17 二进制程序独立运行。
+Windows 本机访问 [Luna](http://127.0.0.1:3780)。默认仅监听 IPv4 回环地址，可按下方说明启用 Wi-Fi 访问。业务服务用 Rust、Axum 和 tokio-postgres，前端为 HTML、CSS、JavaScript 和 Lucide 图标。npm 用于依赖管理及脚本，数据库由项目内的 PostgreSQL 17 二进制程序独立运行。
+
+## Wi-Fi 登录
+
+本机可在 `.runtime/wifi.json` 保存 `{"adapter":"WLAN","profile":"网络配置文件名称"}`，名称可用 `Get-NetConnectionProfile` 查看。不要填写 Wi-Fi 密码。首次管理员账号需先在本机创建。使用 `npm.cmd start` 时，启动脚本核对指定网卡和网络名称，匹配后读取当前私有 IPv4 地址。以启动窗口打印的 `http://无线网卡地址:3780/login` 为准，其他设备使用原有 Luna 账号登录。配置只保存在本机。
+
+仅开放网页服务，允许来源为该地址所在网段，最大范围为 /24。同一网段的有线设备也可能访问登录页。数据库和运行任务检查接口仅允许本机访问。HTTP 不加密，请仅在可信局域网使用。切换网络前应停止服务，IP 变化后重启以重新识别地址。移除或改名上述配置文件并重启即可关闭 Wi-Fi 入口。
 
 ## 运行
 
