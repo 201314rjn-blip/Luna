@@ -21,6 +21,19 @@ BEGIN
    INSERT INTO modules(id,name,description) VALUES (-2,label,'预览网页组件、查看和复制代码');
  END IF;
 END $$;
+DO $$
+DECLARE label text := '版本仓库平台'; suffix integer := 0;
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM modules WHERE id=-3) THEN
+   ALTER TABLE modules DROP CONSTRAINT modules_id_check;
+   ALTER TABLE modules ADD CONSTRAINT modules_id_check CHECK(id>=0 OR id IN (-2,-3));
+   WHILE EXISTS (SELECT 1 FROM modules WHERE regexp_replace(name,'[[:space:]　]+','','g')=label) LOOP
+     suffix := suffix+1;
+     label := '版本仓库平台（底座' || suffix || '）';
+   END LOOP;
+   INSERT INTO modules(id,name,description) VALUES (-3,label,'查看独立构建、校验值和环境版本');
+ END IF;
+END $$;
 INSERT INTO modules(id,name,description) VALUES
  (0,'多人协助平台','发起需求、重试与协作'),
  (1,'日志平台','浏览任务事件记录'),
@@ -56,6 +69,8 @@ BEGIN
 END $$;
 UPDATE platform_roles SET platforms=array_append(platforms,-2),revision=revision+1
  WHERE id=1 AND NOT (-2=ANY(platforms));
+UPDATE platform_roles SET platforms=array_append(platforms,-3),revision=revision+1
+ WHERE id=1 AND NOT (-3=ANY(platforms));
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS account_id integer NOT NULL DEFAULT 1 REFERENCES accounts(id);
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS generation integer NOT NULL DEFAULT 0;
 DELETE FROM sessions WHERE expires<=now();

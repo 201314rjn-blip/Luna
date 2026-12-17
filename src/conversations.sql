@@ -43,13 +43,23 @@ BEGIN
  END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS module_releases_by_module ON module_releases(module_id,released_at DESC);
+-- task_id remains the stable public menu ID. active_id points to its production build.
+ALTER TABLE module_releases ADD COLUMN IF NOT EXISTS active_id bigint REFERENCES tasks(id);
+UPDATE module_releases SET active_id=task_id WHERE active_id IS NULL;
+CREATE TABLE IF NOT EXISTS beta_pins (
+ feature_id bigint PRIMARY KEY REFERENCES tasks(id),
+ task_id bigint NOT NULL REFERENCES tasks(id),
+ ticket text NOT NULL DEFAULT gen_random_uuid()::text
+);
 CREATE OR REPLACE VIEW active_module_releases AS
  SELECT r.module_id,r.task_id,r.version,r.released_at,
    coalesce(nullif(nullif(t.body#>>'{gate,label}',''),'功能 #'||r.task_id),
-            nullif(t.body->>'feature_name',''),'功能 #'||r.task_id) AS label
- FROM module_releases r JOIN tasks t ON t.id=r.task_id
+            nullif(t.body->>'feature_name',''),'功能 #'||r.task_id) AS label,
+   t.id AS active_id,t.body#>>'{build,sha256}' AS digest
+ FROM module_releases r JOIN tasks t ON t.id=r.active_id
  JOIN conversations c ON c.id=t.conversation_id
  WHERE c.deleted_at IS NULL AND t.body->>'status'='done'
+ AND coalesce((t.body->>'feature')::bigint,t.id)=r.task_id
  AND t.body->>'published'='true' AND t.body->>'module_id'=r.module_id::text
  AND t.body#>>'{git,merged}'=r.version
  AND t.body#>>'{gate,module_id}'=r.module_id::text

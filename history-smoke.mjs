@@ -70,7 +70,7 @@ try {
     .locator("#chatModule option")
     .evaluateAll((options) => options.map((o) => o.value));
   assert.ok(choices.filter(Boolean).every((i) => Number(i) >= 7));
-  for (const module_id of [-2, 0, 1, 2, 3, 4, 5, 6]) {
+  for (const module_id of [-3, -2, 0, 1, 2, 3, 4, 5, 6]) {
     assert.equal(
       await post(b, "tasks", {
         id: 0,
@@ -150,7 +150,12 @@ try {
   await b.click('nav [data-nav="6"]');
   const control = (action) =>
     b.locator('[data-id="' + y + '"][data-action="' + action + '"]');
-  await control("beta_fail").click();
+  assert.equal(
+    await post(b, "tasks", { op: "beta_pass", id: y, rev: versions[0].rev }),
+    400,
+  );
+  await control("beta_pin").click();
+  await b.click('[data-review="beta_fail"]');
   await b.waitForSelector(".review.fail");
   const rejected = (await list(b))[0];
   assert.equal(rejected.git.commit, git.commit);
@@ -161,7 +166,8 @@ try {
   await b.click('nav [data-nav="4"]');
   assert.ok(await control("publish").isDisabled());
   await b.click('nav [data-nav="6"]');
-  await control("beta_pass").click();
+  await control("beta_pin").click();
+  await b.click('[data-review="beta_pass"]');
   await b.waitForSelector(".review.pass");
   assert.equal((await list(b))[0].git.approved, git.commit);
   await b.click('nav [data-nav="4"]');
@@ -179,7 +185,10 @@ try {
     const task = (await list(a)).find((t) => t.id === other);
     return post(a, "tasks", { op, id: other, rev: task.rev });
   };
-  assert.equal(await decide("beta_pass"), 200);
+  await a.click('nav [data-nav="6"]');
+  await a.click('[data-action="beta_pin"][data-id="' + other + '"]');
+  await a.click('[data-review="beta_pass"]');
+  await a.waitForSelector(".review.pass");
   const operations = [];
   b.on("request", (r) => {
     if (r.method() === "POST" && r.url() === base + "/api/tasks")
@@ -277,19 +286,15 @@ try {
   assert.equal((await list(b))[0].git.base, published.git.merged);
   assert.equal((await list(b))[0].module_id, null);
   const unlinked = (await list(b))[0];
-  assert.equal(
-    await post(b, "tasks", {
-      op: "beta_pass",
-      id: unlinked.id,
-      rev: unlinked.rev,
-    }),
-    200,
-  );
+  await b.click('nav [data-nav="6"]');
+  await b.click('[data-action="beta_pin"][data-id="' + unlinked.id + '"]');
+  await b.click('[data-review="beta_pass"]');
+  await b.waitForSelector("#release-" + unlinked.id + " .review.pass");
   assert.equal(
     await post(b, "tasks", {
       op: "publish",
       id: unlinked.id,
-      rev: unlinked.rev + 1,
+      rev: (await list(b))[0].rev,
     }),
     400,
   );
@@ -331,6 +336,98 @@ try {
   assert.equal((await a.request.get(official)).status(), 404);
   assert.equal((await b.request.get(base + "/live/" + y)).status(), 404);
   assert.equal((await b.request.get(base + "/beta/" + x)).status(), 404);
+  // Upgrade a live feature, keep the public URL and hot switch it back.
+  assert.equal(await decide("publish"), 200);
+  const currentBuild = async () => {
+    const page = await b.request.get(feature(other));
+    assert.equal(page.status(), 200);
+    return Number(page.headers()["x-luna-build"]);
+  };
+  assert.equal(await currentBuild(), other);
+  await b.click('nav [data-nav="' + selected + '"]');
+  const activeLabel = b.locator(".featureMenu [aria-current]");
+  await b.waitForSelector('.featureMenu [data-feature="' + other + '"]');
+  await a.click('nav [data-nav="-3"]');
+  await a.click('[data-check-build="' + other + '"]');
+  await a.waitForSelector(
+    '[data-check-build="' + other + '"]:text("校验通过")',
+  );
+  assert.equal(
+    (await b.request.get(base + "/api/versions/" + other + "/verify")).status(),
+    404,
+  );
+  await a.click('[data-upgrade="' + other + '"]');
+  await a.waitForSelector(".upgradeHint");
+  const next = await send(a, "改进当前功能");
+  const latest = async () => (await list(a)).find((t) => t.id === next);
+  const build = await latest();
+  assert.equal(build.feature, other);
+  assert.equal(build.live_pin, other);
+  assert.match(build.build.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(
+    (await a.request.get(base + "/beta/" + next + "?runtime=true")).status(),
+    400,
+  );
+  assert.equal(
+    await post(a, "tasks", { op: "beta_pin", id: next, rev: build.rev }),
+    200,
+  );
+  assert.equal(
+    await post(a, "tasks", {
+      op: "beta_verified",
+      id: next,
+      rev: build.rev + 1,
+      ticket: "stale",
+    }),
+    400,
+  );
+  assert.equal(
+    await post(a, "tasks", { op: "beta_pass", id: next, rev: build.rev + 1 }),
+    400,
+  );
+  await a.reload();
+  await a.click('nav [data-nav="6"]');
+  await a.click("#release-" + next + ' [data-action="beta_pin"]');
+  await a.waitForSelector('#runtimeStatus:text("校验通过")');
+  const beta = await a.request.get(base + "/beta/" + next + "?runtime=true");
+  assert.equal(beta.headers()["x-luna-sha256"], build.build.sha256);
+  assert.equal(await currentBuild(), other);
+  await a.click('[data-review="beta_pass"]');
+  await a.waitForSelector("#release-" + next + " .review.pass");
+  assert.equal(
+    await post(a, "tasks", {
+      op: "publish",
+      id: next,
+      rev: (await latest()).rev,
+      expected_live: next,
+    }),
+    400,
+  );
+  await a.click('nav [data-nav="4"]');
+  await a.click("#release-" + next + ' [data-action="publish"]');
+  await a.waitForSelector("#release-" + next + " .livePin");
+  assert.equal(await currentBuild(), next);
+  const live = await b.request.get(feature(other));
+  assert.deepEqual(await live.body(), await beta.body());
+  await b.waitForSelector(
+    '.businessPage iframe[title="测试功能 ' + next + '正式版"]',
+  );
+  assert.equal(await activeLabel.innerText(), "测试功能 " + next);
+  assert.equal(await b.locator(".featureMenu button").count(), 1);
+  await a.click("#release-" + other + ' [data-action="rollback"]');
+  await a.waitForSelector("#release-" + other + " .livePin");
+  assert.equal(await currentBuild(), other);
+  await b.waitForSelector(
+    '.businessPage iframe[title="测试功能 ' + other + '正式版"]',
+  );
+  const builds = await (await a.request.get(base + "/api/versions")).json();
+  assert.ok(
+    builds.some((v) => v.id === next && v.live === other && v.beta === next),
+  );
+  assert.equal(
+    (await (await b.request.get(base + "/api/versions")).json()).length,
+    0,
+  );
   assert.deepEqual(errors, []);
   console.log("Private history smoke OK");
 } finally {

@@ -382,6 +382,7 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
     .map_err(err)?
     .map_err(err)?;
     if let Some(html) = source
+        && t.feature.is_none()
         && t.at == 3
     {
         t.html = html;

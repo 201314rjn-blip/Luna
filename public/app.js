@@ -36,6 +36,7 @@ const $ = (s) => document.querySelector(s),
     done: "已完成",
   };
 icons[COMPONENTS] = "component";
+icons[WAREHOUSE] = "archive";
 let tasks = [],
   id = 0,
   page = 0,
@@ -101,7 +102,7 @@ function modulePicker(t) {
   const label = current?.name || (empty ? "暂无业务模块" : "选择业务模块");
   return `<label class="modulePicker ${current ? "picked" : ""}" title="${esc(empty ? "暂无获授权的业务模块，可直接发送消息" : label)}">
     ${icon("blocks")}<span>${esc(label)}</span>${icon("chevron-down")}
-    <select id="chatModule" aria-label="业务模块" ${empty ? "disabled" : ""}>
+    <select id="chatModule" aria-label="业务模块" ${empty || upgradeFrom === id || (t?.feature && t.status !== "done") ? "disabled" : ""}>
       <option value="">${empty ? "暂无业务模块" : "不关联业务模块"}</option>
       ${options.map((m) => `<option value="${m.id}" ${current?.id === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}
     </select>
@@ -240,6 +241,7 @@ const drafts = new Map();
 let historyQuery = "",
   progressOpen = true;
 function switchThread(next) {
+  if (upgradeFrom !== next) upgradeFrom = null;
   if (next !== id) {
     drafts.set(id, draft);
     draft = drafts.get(next) || "";
@@ -455,6 +457,7 @@ document.addEventListener("click", (e) => {
 
 function composer(t) {
   return `<form class="composer">
+ ${upgradeFrom === id ? `<div class="upgradeHint">基于 v${id} 开发同一功能的新版本 <button type="button" id="cancelUpgrade">取消</button></div>` : ""}
  <textarea rows="1" maxlength="3500" aria-label="输入需求" placeholder="${t ? "继续与 Luna 对话…" : "给 Luna 发送消息"}" title="Enter 发送，Shift + Enter 换行">${esc(draft)}</textarea>
  <div class="tools">
  ${modulePicker(t)}
@@ -585,7 +588,7 @@ function chat(t) {
     .join("");
   let bottom;
   if (t.status === "done") {
-    const review = can(6) && !t.git?.approved && !t.published;
+    const review = can(6) && !t.qa_digest && !t.published;
     bottom =
       `<div class="bar"><button class="outline" data-nav="${review ? 6 : 4}">${review ? "BETA 测试" : "发布平台"}</button><a class="primary" href="/beta/${t.id}" target="_blank" rel="noopener">${icon("play")}预览成果</a></div>` +
       composer(t);
@@ -787,16 +790,27 @@ function versionInfo(t) {
 }
 function releaseRow(t) {
   const v = t.git || {};
-  const pass = !!v.commit && v.approved === v.commit && !v.rejected;
+  const pinned = t.beta_pin === t.id;
+  const verified = pinned && !!t.build && t.verified === t.build.sha256;
+  const pass =
+    !!v.commit &&
+    v.approved === v.commit &&
+    !v.rejected &&
+    !!t.build &&
+    t.qa_digest === t.build.sha256;
+  const eligible = pass && (!!v.merged || verified);
+  const feature = t.feature || t.id;
   const target = businessModule(t.module_id);
   const current = target?.releases?.find(
-    (r) => r.id === t.id && r.version === v.merged,
+    (r) => r.id === feature && r.build === t.id,
   );
   const options = me.modules.filter((m) => m.kind === "business");
   const canBind = !t.module_id && !t.module_unavailable && options.length > 0;
   const reason =
-    !pass && !t.published
-      ? "等待 BETA 通过"
+    !eligible && !t.published
+      ? pass
+        ? "请重新 Pin 并加载已验收版本"
+        : "等待 BETA 加载和测试通过"
       : !target
         ? canBind
           ? "请选择业务模块"
@@ -804,8 +818,10 @@ function releaseRow(t) {
         : t.published
           ? current
             ? "已上线 · " + esc(current.label)
-            : "仅个人链接"
-          : "发布时自动校验";
+            : "历史版本 · 可切换正式 Pin"
+          : t.live_pin
+            ? "正式 Pin 将从 v" + t.live_pin + " 切换至 v" + t.id
+            : "发布时自动校验";
   const fields =
     page === 4 && !t.published && pass && (target || canBind)
       ? `<div class="releaseFields">${canBind ? `<label>发布到<select id="target-${t.id}"><option value="">请选择业务模块</option>${options.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select></label>` : ""}
@@ -821,7 +837,7 @@ function releaseRow(t) {
           ? "fail"
           : "pending";
   const label = {
-    merged: t.published ? "已合并 · 已发布" : "已合并 · 已撤回",
+    merged: current ? "已上线" : t.published ? "历史版本" : "已合并 · 已撤回",
     legacy: "历史发布",
     pass: "测试通过",
     fail: "测试未通过 · 分支已保留",
@@ -829,9 +845,14 @@ function releaseRow(t) {
   }[state];
   const actionButton = (op, label, primary = false, disabled = false) =>
     `<button class="${primary ? "primary" : "outline"}" data-id="${t.id}" data-action="${op}" ${disabled ? "disabled" : ""}>${label}</button>`;
-  let controls = `<a target="_blank" rel="noopener" href="/beta/${t.id}">预览测试 ${icon("external-link")}</a>`;
+  let controls = `<a target="_blank" rel="noopener" href="/beta/${t.id}">查看产物 ${icon("external-link")}</a>`;
   if (page === 6) {
-    if (!v.merged && !t.published) {
+    controls += actionButton(
+      "beta_pin",
+      pinned ? "重新加载" : "Pin 并加载",
+      !verified,
+    );
+    if (verified && (!v.merged || !t.qa_digest) && !t.published) {
       if (!v.rejected) controls += actionButton("beta_fail", "测试不通过");
       if (!pass)
         controls += actionButton(
@@ -840,31 +861,35 @@ function releaseRow(t) {
           true,
         );
     }
-    if (pass || t.published)
+    if (eligible || t.published)
       controls += '<button class="outline" data-nav="4">前往发布 →</button>';
   } else if (t.published) {
     if (current)
-      controls += `<button class="outline" data-feature="${t.id}" data-nav="${target.id}">打开业务模块</button>`;
+      controls += `<button class="outline" data-feature="${feature}" data-nav="${target.id}">打开业务模块</button>`;
+    else if (target && pass && v.merged)
+      controls += actionButton("rollback", "切换正式 Pin 至 v" + t.id, true);
     controls +=
       `<a target="_blank" rel="noopener" href="/live/${t.id}">个人链接</a>` +
       actionButton("withdraw", "撤回发布");
   } else {
-    if (!pass)
+    if (!eligible)
       controls +=
         '<button class="outline" data-nav="6">前往 BETA 测试</button>';
     controls += actionButton(
       "publish",
       v.merged ? "重新发布正式版" : "发布正式版",
       true,
-      !pass || !target,
+      !eligible || !target,
     );
   }
-  return `<div class="row releaseRow"><div class="releaseMeta">
+  return `<div id="release-${t.id}" class="row releaseRow"><div class="releaseMeta">
   <button data-task="${t.id}"><strong>#${t.id}　${esc(t.title)}</strong></button>
   <p>${time(t.chat[0].time, true)} <span class="review ${state}">${label}</span></p>
   ${versionInfo(t) || "<p>历史版本 · 首次登记测试时将创建分支并提交</p>"}
+  ${buildSummary(t)}
+  ${page === 6 ? `<p>${verified ? "运行版本已验证" : pinned ? "待重新加载验证" : "尚未指定此版本"} · ${pass ? "质量测试通过" : "请加载后按需求验收"}</p>` : ""}
   ${page === 4 ? `<div class="gateStatus ${current ? "ready" : ""}" role="status"><b>${esc(target?.name || "发布门控")}</b><span>${reason}</span></div>${fields}` : ""}
-  </div><div class="releaseActions">${controls}</div></div>`;
+  </div><div class="releaseActions">${controls}${upgradeButton(t)}</div></div>`;
 }
 
 function emptyRecords() {
@@ -1044,7 +1069,7 @@ function render() {
   if (feature)
     $("#page").insertAdjacentHTML(
       "afterend",
-      `<a id="openFeature" target="_blank" rel="noopener" title="独立打开 · 正式版 ${esc(feature.version.slice(0, 8))}" aria-label="独立打开" href="/business/${page}?feature=${feature.id}">${icon("external-link")}</a>`,
+      `<a id="openFeature" target="_blank" rel="noopener" title="独立打开 · 正式 Pin v${feature.build} · SHA-256 ${esc(feature.digest?.slice(0, 12))}" aria-label="独立打开" href="/business/${page}?feature=${feature.id}">${icon("external-link")}</a>`,
     );
   $("#bell").hidden = !can(2);
   $("header .me").disabled = !can(3);
@@ -1075,15 +1100,17 @@ function render() {
       : `<div class="heading"><h1>${esc(current.name)}</h1></div>`) +
     (current.kind === "business"
       ? businessPage(current, feature)
-      : page === COMPONENTS
-        ? '<div id="componentLibrary">正在加载组件…</div>'
-        : page === 3
-          ? settingsPage()
-          : page
-            ? '<article class="card records">' +
-              (records() || emptyRecords()) +
-              "</article>"
-            : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
+      : page === WAREHOUSE
+        ? '<div id="warehouse">正在读取版本仓库…</div>'
+        : page === COMPONENTS
+          ? '<div id="componentLibrary">正在加载组件…</div>'
+          : page === 3
+            ? settingsPage()
+            : page
+              ? '<article class="card records">' +
+                (records() || emptyRecords()) +
+                "</article>"
+              : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
   window.lucide?.createIcons();
   for (const b of document.querySelectorAll("main [data-nav]"))
     if (!can(+b.dataset.nav)) b.remove();
@@ -1096,6 +1123,7 @@ function render() {
       .querySelectorAll("[data-task]")
       .forEach((b) => (b.disabled = true));
   if (page === COMPONENTS) loadComponents();
+  if (page === WAREHOUSE) loadWarehouse();
   if (page === 3) {
     if (sectionName === "models") loadModels();
     else loadDirectory();
@@ -1199,7 +1227,8 @@ async function refresh(force = false) {
     $("header .me").title = me.username;
     render();
   }
-  if (me.platforms.every((i) => i === COMPONENTS || i === 3 || i >= 7)) {
+  if (page === WAREHOUSE) loadWarehouse();
+  if (me.platforms.every((i) => i < 0 || i === 3 || i >= 7)) {
     $("#health").textContent = "本机服务正常";
     return;
   }
@@ -1212,7 +1241,9 @@ async function refresh(force = false) {
   }
   if (!r.ok) throw Error("数据库不可用");
   const data = await r.json(),
-    v = data.map((t) => t.id + "-" + t.rev + "-" + t.editRev).join();
+    v = data
+      .map((t) => [t.id, t.rev, t.editRev, t.beta_pin, t.live_pin].join("-"))
+      .join();
   $("#health").textContent = "本机服务正常";
   $("#health").className = "";
   if (request !== refreshing) return;
@@ -1232,14 +1263,15 @@ async function refresh(force = false) {
     tasks = data;
     version = v;
 
-    if (page !== COMPONENTS && page !== 3 && page < 7) render();
+    if (page >= 0 && page !== 3 && page < 7) render();
   }
 }
 async function action(op, who = id) {
   if (busy) return;
   busy = true;
   const publish =
-    op === "publish" && $(`[data-action="publish"][data-id="${who}"]`);
+    ["publish", "rollback"].includes(op) &&
+    $(`[data-action="${op}"][data-id="${who}"]`);
   const status =
     publish && publish.closest(".releaseRow").querySelector(".gateStatus span");
   const target = publish && $("#target-" + who);
@@ -1262,6 +1294,10 @@ async function action(op, who = id) {
       body: JSON.stringify({
         id: who,
         op,
+        expected_live: publish
+          ? tasks.find((t) => t.id === who)?.live_pin
+          : undefined,
+        new_version: op === "ask" && upgradeFrom === who,
         msg: draft,
         module_id:
           op === "ask"
@@ -1272,6 +1308,7 @@ async function action(op, who = id) {
     });
     if (!r.ok) throw Error(await r.text());
     if (op === "ask") {
+      upgradeFrom = null;
       const next = await r.json();
       drafts.delete(who);
       moduleDrafts.delete(who);
@@ -1352,6 +1389,19 @@ document.onclick = (e) => {
     return;
   }
   if (d.nav != null) navigate(+d.nav);
+  if (d.locate) $("#release-" + d.locate)?.scrollIntoView({ block: "center" });
+  if (d.upgrade) {
+    upgradeFrom = Number(d.upgrade);
+    moduleDrafts.delete(upgradeFrom);
+    switchThread(upgradeFrom);
+    $(".composer textarea")?.focus();
+    return;
+  }
+  if (b.id === "cancelUpgrade") {
+    upgradeFrom = null;
+    render();
+    return;
+  }
   if (d.role != null)
     modal(
       "Luna " + roles[d.role],
@@ -1392,6 +1442,10 @@ document.onclick = (e) => {
     return;
   }
   if (d.task) switchThread(+d.task);
+  if (d.action === "beta_pin") {
+    loadBeta(tasks.find((t) => t.id === Number(d.id)));
+    return;
+  }
   if (d.action) action(d.action, +(d.id || id));
   if (b.id === "summary")
     modal("需求汇总", '<div class="reply">' + replyText(t.summary) + "</div>");
