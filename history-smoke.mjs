@@ -453,6 +453,14 @@ try {
       await b.locator(".lookupSources a").getAttribute("href"),
       /^https:\/\/api\.open-meteo\.com\/v1\/forecast\?/,
     );
+    await talk("全网搜索 Rust 官方文档", "已查询公开网页 [1]。");
+    const links = b.locator(".lookupSources").last().locator("a");
+    assert.ok((await links.count()) >= 1);
+    assert.match(await links.first().innerText(), /\[1\]/);
+    assert.equal(
+      await links.first().getAttribute("rel"),
+      "noopener noreferrer",
+    );
     assert.equal((await list(b))[0].is_task, false);
   }
   assert.deepEqual(chat.logs, []);
