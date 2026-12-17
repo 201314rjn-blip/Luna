@@ -51,6 +51,14 @@ Windows 本机访问 [Luna](http://127.0.0.1:3780)。默认仅监听 IPv4 回环
 
 应用仍仅监听本机。退出或禁用不会中止已经开始的开发任务。权限控制后续访问，已下载或已打开的内容不会从浏览器中收回。
 
+### 业务组件
+
+组件平台中的「业务表格」使用 [Grid.js 6.2.0](https://github.com/grid-js/gridjs) 提供订单明细和库存台账。「业务图表」使用 [Charts.css 1.2.0](https://github.com/ChartsCSS/charts.css) 展示月度销售额和渠道转化率。均为演示数据，与实际业务数据库无连接。
+
+点击「查看代码 → 复制代码」，把完整片段放入 HTML 文件的 body 中。表格在片段开头的 JSON 中配置数据，图表在表格行中配置标签、数值与比例。预览在沙箱中运行，复制的代码内联依赖和 MIT 许可声明，离线可用。表格需要允许内联脚本。请只使用可信模板，勿直接拼接未转义的用户输入。
+
+从干净仓库编译前先执行 `npm.cmd ci --ignore-scripts`。Rust 构建时从锁定版本的 npm 包嵌入脚本、样式和许可证。升级包时同步检查 `src/components.rs` 内的版本信息和许可声明。
+
 ### 权限回归测试
 
 启动本机数据库后运行 `cargo test legacy_migration -- --ignored` 测试旧版迁移。另开一个终端运行 `cargo test isolated_server -- --ignored --nocapture`，再运行 `node access-smoke.mjs`。权限测试固定使用 3781 端口和 PostgreSQL 临时表，测试后按 Ctrl+C 关闭测试服务。

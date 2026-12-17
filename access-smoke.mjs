@@ -53,8 +53,8 @@ try {
   await login(p, "test-admin", "IsolatedTest!123");
   await p.click('nav [data-nav="-2"]');
   await p.waitForSelector(".componentTile");
-  assert.equal(await p.locator(".componentTile").count(), 6);
-  await p.click('[data-category="2"]');
+  assert.equal(await p.locator(".componentTile").count(), 10);
+  await p.getByRole("button", { name: "表单", exact: true }).click();
   await p.fill(".componentTools input", "消息");
   assert.equal(await p.locator(".componentTile").count(), 1);
   await p.frameLocator(".componentTile iframe").getByRole("checkbox").uncheck();
@@ -76,6 +76,57 @@ try {
     await p.inputValue("#componentSource"),
   );
   await p.click(".close");
+  await p.getByRole("button", { name: "全部", exact: true }).click();
+  await p.fill(".componentTools input", "grid.js");
+  assert.equal(await p.locator(".businessTile").count(), 2);
+  const orders = p.frameLocator('iframe[title="订单明细预览"]');
+  await orders.getByText("下一页").click();
+  await orders.getByText("SO-101").waitFor();
+  await orders.locator("input").fill("星河");
+  await orders.getByText("SO-105").waitFor();
+  await orders.getByText("SO-101").waitFor({ state: "hidden" });
+  const offline = await b.newPage();
+  await offline.context().setOffline(true);
+  const requests = [];
+  offline.on("request", (r) => requests.push(r.url()));
+  offline.on("pageerror", (e) => errors.push(e.message));
+  for (const [name, selector] of [
+    ["订单明细", ".gridjs-tr"],
+    ["库存台账", ".gridjs-tr"],
+    ["月度销售额", ".charts-css.column"],
+    ["渠道转化率", ".charts-css.bar"],
+  ]) {
+    await p.fill(".componentTools input", name);
+    await p.click("[data-source]");
+    await p.click("#copyComponent");
+    const html = await p.evaluate(() => window.copied);
+    assert.match(html, /MIT License/);
+    await offline.setContent('<!doctype html><meta charset="utf-8">' + html);
+    await offline.waitForSelector(selector, { timeout: 4000 });
+    if (name === "订单明细") {
+      await offline.getByText("金额").click();
+      await offline.waitForFunction(
+        () => document.querySelector("tbody td")?.textContent === "SO-104",
+        null,
+        { timeout: 4000 },
+      );
+    }
+    if (selector.startsWith(".charts")) {
+      const bars = await offline
+        .locator("td")
+        .evaluateAll((nodes) =>
+          nodes.map(
+            (n) =>
+              n.getBoundingClientRect().width *
+              n.getBoundingClientRect().height,
+          ),
+        );
+      assert.ok(bars[0] > 0 && bars[0] !== bars[1]);
+    }
+    await p.click(".close");
+  }
+  assert.deepEqual(requests, []);
+  await offline.close();
   await p.click('nav [data-nav="3"]');
   await tab("roles");
   await p.click("[data-manage=new_role]");

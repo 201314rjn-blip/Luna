@@ -926,6 +926,7 @@ async function loadComponents() {
     if (!response.ok) throw Error();
     const items = await response.json();
     if (!host.isConnected) return;
+    items.sort((a, b) => Number(!!b.library) - Number(!!a.library));
     const categories = ["全部", ...new Set(items.map((item) => item.category))];
     host.innerHTML = `<div class="componentTools"><div class="tabs">${categories.map((name, i) => `<button data-category="${i}" class="${i ? "" : "chosen"}">${esc(name)}</button>`).join("")}</div>
       <input type="search" aria-label="搜索组件" placeholder="搜索组件"></div>
@@ -936,16 +937,19 @@ async function loadComponents() {
     function draw() {
       grid.innerHTML =
         items
-          .map(({ name, category: group, html }, index) => {
+          .map(({ name, category: group, html, library }, index) => {
             if (
               (category && group !== categories[category]) ||
-              !name.includes(search.value.trim())
+              ![name, group, library]
+                .join(" ")
+                .toLowerCase()
+                .includes(search.value.trim().toLowerCase())
             )
               return "";
-            const demo = `<body style="margin:0;display:grid;place-items:center;box-sizing:border-box;min-height:100vh;padding:12px">${html}</body>`;
-            return `<article class="card componentTile">
-          <iframe sandbox title="${esc(name)}预览" srcdoc="${esc(demo)}"></iframe>
-          <div><strong>${esc(name)}</strong><button data-source="${index}">查看代码</button></div>
+            const demo = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><body style="margin:0;${library ? "" : "display:grid;place-items:center;"}box-sizing:border-box;min-height:100vh;padding:12px">${html}</body>`;
+            return `<article class="card componentTile ${library ? "businessTile" : ""}">
+          <iframe sandbox="${library === "Grid.js" ? "allow-scripts" : ""}" title="${esc(name)}预览" srcdoc="${esc(demo)}"></iframe>
+          <div><strong>${esc(name)}</strong>${library ? `<small>${esc(library)}</small>` : ""}<button data-source="${index}">查看代码</button></div>
         </article>`;
           })
           .join("") || '<p class="empty">没有匹配的组件</p>';
@@ -963,7 +967,8 @@ async function loadComponents() {
         const item = items[button.dataset.source];
         modal(
           item.name,
-          `<textarea id="componentSource" readonly aria-label="HTML 代码">${esc(item.html)}</textarea>
+          `${item.library ? `<p><a href="${esc(item.repo)}" target="_blank" rel="noopener noreferrer">${esc(item.library)} ${esc(item.version)} ↗</a> · MIT · 示例数据</p><p>代码包含离线依赖，可直接粘贴到 HTML 页面中。</p>` : ""}
+          <textarea id="componentSource" readonly spellcheck="false" aria-label="HTML 代码">${esc(item.html)}</textarea>
           <div class="actions"><button id="copyComponent" class="primary">复制代码</button></div>`,
         );
         $("#copyComponent").onclick = async function () {
