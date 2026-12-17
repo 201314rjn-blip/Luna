@@ -2575,6 +2575,9 @@ header #health:not(.offline) {
   border-radius: 20px;
   padding: 5px 11px;
 }
+header button {
+  transition-property: color, background-color, box-shadow;
+}
 header button:not(.me):not(#bell) {
   width: 32px;
   height: 32px;
@@ -2671,38 +2674,6 @@ a:focus-visible {
 .conversation .mine .bubble {
   background: #f1efff;
 }
-.starters {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex: none;
-  margin: 20px 0 4px;
-  flex-wrap: wrap;
-}
-.starters button {
-  background: #f7f7fc;
-  color: #555c75;
-  padding: 8px 14px;
-  border-radius: 16px;
-  gap: 7px;
-  font-size: 13px;
-}
-.starters svg {
-  width: 16px;
-  height: 16px;
-  color: #725ddc;
-}
-.starters button:nth-child(2) svg {
-  color: #258981;
-}
-.starters button:last-child svg {
-  color: #b36b27;
-}
-.starters button:hover {
-  background: #efecff;
-  color: var(--purple);
-}
 @media (max-width: 620px) {
   .conversation .startChat {
     padding: 12px 4% 7vh;
@@ -2719,15 +2690,6 @@ a:focus-visible {
   }
   .welcome p {
     font-size: 13px;
-  }
-  .starters {
-    gap: 5px;
-    margin-top: 15px;
-  }
-  .starters button {
-    font-size: 12px;
-    gap: 4px;
-    padding: 8px;
   }
   .records .row {
     padding: 16px 0;
@@ -2887,12 +2849,6 @@ aside {
   .modulePicker {
     max-width: 34%;
   }
-  .starters {
-    margin-top: 14px;
-  }
-  .starters button {
-    padding: 7px 10px;
-  }
   .lastPlans {
     margin-top: 14px;
   }
@@ -2997,12 +2953,6 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
   .records {
     padding: 8px 12px;
   }
-  .starters {
-    gap: 4px;
-  }
-  .starters button {
-    padding: 7px 6px;
-  }
   .chat .bar {
     padding: 0;
     gap: 4px;
@@ -3019,7 +2969,6 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
   }
 }
 @media (max-width: 400px) {
-  .starters svg,
   .templateChip svg,
   .threadHead .crew .avatar:not(:first-child) {
     display: none;
