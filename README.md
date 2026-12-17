@@ -86,7 +86,7 @@ Windows 本机访问 [Luna](http://127.0.0.1:3780)。默认仅监听 IPv4 回环
 
 总指挥在普通对话里按需提取检索词。问「上海明天会下雨吗」时，后端使用 [Open-Meteo 地名查询](https://open-meteo.com/en/docs/geocoding-api) 匹配首个地点，再获取[当地当前天气与七天预报](https://open-meteo.com/en/docs)。同名地点请核对返回的地区。未指定城市且没有前文时，管家会追问。问「查一下月球的百科资料」时，管家使用[中文维基百科搜索摘要](https://www.mediawiki.org/wiki/API:Search)。气象数据由 Open-Meteo 提供，地名来自 GeoNames，百科内容来自维基百科贡献者。来源链接旁是查询时间，天气数据以预报中的当地时间为准。
 
-可选的全网检索使用 [Brave Search API](https://api-dashboard.search.brave.com/app/documentation/web-search/get-started)。管理员将单独申请的搜索密钥存入本机 `.runtime/brave.key` 后即生效，使用前请核对服务额度和费用。未配置时只查询百科，无法确认最新消息。后端向查询服务发送地名、坐标或关键词，向管家模型发送当前会话与查询资料。请勿在查询中包含隐私和凭证。开发任务不启用检索。浏览器只在点击来源后打开外部网页。
+客户询问公开事实、最新信息或要求全网查询时，默认通过 [Exa 搜索](https://exa.ai/mcp) 检索最多五条网页摘要，无需另填密钥。匿名服务有频率限制。管家按检索摘要作答，回复下方按编号列出来源和查询时间。检索范围受索引与更新时间限制。搜索服务限流或没有结果时会给出提示。管理员也可将 [Brave Search API](https://api-dashboard.search.brave.com/app/documentation/web-search/get-started) 密钥存入 `.runtime/brave.key`，配置后全网查询改用 Brave，费用按该服务的套餐计算。后端向查询服务发送地名、坐标或关键词，向管家模型发送当前会话与查询资料。请勿在查询中包含隐私和凭证。开发任务不启用检索。浏览器只在点击来源后打开外部网页。
 
 ## 数据
 

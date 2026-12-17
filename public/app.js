@@ -563,10 +563,16 @@ function lookupSources(m) {
   if (m.agent !== 4 || !Array.isArray(m.sources)) return "";
   const links = m.sources
     .filter((item) => item.url?.startsWith("https://"))
-    .map(
-      (item) =>
-        `<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" title="${esc(item.title)}">${icon("external-link")}${esc(item.title)}</a>`,
-    )
+    .map((item, index) => {
+      let domain;
+      try {
+        domain = new URL(item.url).hostname.replace(/^www\./, "");
+      } catch {
+        return "";
+      }
+      const number = m.weather_city ? "" : "[" + (index + 1) + "] ";
+      return `<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" title="${esc(item.title)} · ${esc(domain)}">${number}${icon("external-link")}${esc(m.weather_city ? item.title : domain + " · " + item.title)}</a>`;
+    })
     .join("");
   return links
     ? `<div class="lookupSources"><span>联网查询 · ${time(m.queried_at, true)}</span>${links}</div>`
@@ -585,7 +591,7 @@ function activeSpeaker(t) {
   if (!hasPlan(t))
     return t.status === "failed"
       ? ""
-      : `<div class="message liveAgent" role="status">${speaker(activeRole(t))}<div class="bubble">${t.lookup?.query ? "正在联网查询…" : t.butler_pending ? "正在回复…" : "正在理解你的问题…"}</div></div>`;
+      : `<div class="message liveAgent" role="status">${speaker(activeRole(t))}<div class="bubble">${t.lookup?.kind === "web" ? "正在搜索公开网页…" : t.lookup?.query ? "正在联网查询…" : t.butler_pending ? "正在回复…" : "正在理解你的问题…"}</div></div>`;
   const agent = Math.min(t.at, 3);
   if (t.at === t.steps.length)
     return `<div class="message liveAgent">${speaker(3)}<div class="bubble">${t.status === "failed" ? "源码已保存，Git 提交未完成。重试时无需重新生成网页。" : "正在提交源码…"}</div></div>`;

@@ -62,11 +62,7 @@ impl Lookup {
             Self::Web(q) => {
                 let key = std::fs::read_to_string(".runtime/brave.key").unwrap_or_default();
                 if key.trim().is_empty() {
-                    let mut evidence=search(&client,q,None).await.map_err(|_|"目前只接入了天气和百科，百科没查到相关资料。全网搜索需要配置 Brave Search 密钥。")?;
-                    evidence.data["限制"] = json!(
-                        "仅查到百科摘要，全网搜索尚未配置。不能据此确认实时动态，回复时说明此限制。"
-                    );
-                    Ok(evidence)
+                    exa(&client, q).await
                 } else {
                     search(&client, q, Some(key.trim())).await
                 }
@@ -75,8 +71,15 @@ impl Lookup {
     }
 }
 const OFFLINE: &str = "这次没能连接到查询服务，暂时无法核实信息，请稍后再试。";
+const LIMITED: &str = "全网搜索服务目前已达到调用上限，请稍后再试。";
 async fn read(req: RequestBuilder) -> Result<Value, &'static str> {
+    serde_json::from_slice(&read_bytes(req).await?).map_err(|_| OFFLINE)
+}
+async fn read_bytes(req: RequestBuilder) -> Result<Vec<u8>, &'static str> {
     let mut res = req.send().await.map_err(|_| OFFLINE)?;
+    if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(LIMITED);
+    }
     if !res.status().is_success() {
         return Err(OFFLINE);
     }
@@ -87,7 +90,7 @@ async fn read(req: RequestBuilder) -> Result<Value, &'static str> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| OFFLINE)
+    Ok(bytes)
 }
 
 async fn weather(client: &Client, q: &str) -> Result<Evidence, &'static str> {
@@ -137,6 +140,64 @@ fn plain(s: &str) -> String {
         .take(420)
         .collect()
 }
+// Only the hosted search tool is called. Never follow links returned in results.
+async fn exa(client: &Client, q: &str) -> Result<Evidence, &'static str> {
+    let bytes = read_bytes(
+        client
+            .post("https://mcp.exa.ai/mcp?tools=web_search_exa")
+            .header("Accept", "application/json, text/event-stream")
+            .json(
+                &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                    "name":"web_search_exa","arguments":{"query":q,"numResults":5}
+                }}),
+            ),
+    )
+    .await?;
+    parse_exa(std::str::from_utf8(&bytes).map_err(|_| OFFLINE)?)
+}
+fn parse_exa(body: &str) -> Result<Evidence, &'static str> {
+    let doc: Value = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .chain(std::iter::once(body))
+        .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+        .find(|v| v.get("id").is_some())
+        .ok_or(OFFLINE)?;
+    if doc["result"]["isError"] == true || doc.get("error").is_some() {
+        let detail = doc.to_string().to_lowercase();
+        return Err(if detail.contains("rate limit") || detail.contains("429") {
+            LIMITED
+        } else {
+            OFFLINE
+        });
+    }
+    let mut rows = Vec::new();
+    for part in doc["result"]["content"].as_array().ok_or(OFFLINE)? {
+        let Some(text) = part["text"].as_str() else {
+            continue;
+        };
+        let text = text.replace("\r\n", "\n");
+        for block in text.trim().trim_start_matches("Title: ").split("\nTitle: ") {
+            let Some((meta, desc)) = block
+                .split_once("\nHighlights:")
+                .or_else(|| block.split_once("\nText:"))
+            else {
+                continue;
+            };
+            let mut lines = meta.lines();
+            let Some(title) = lines.next() else { continue };
+            let Some(url) = lines.next().and_then(|s| s.strip_prefix("URL: ")) else {
+                continue;
+            };
+            let date = lines
+                .find_map(|s| s.strip_prefix("Published: "))
+                .filter(|s| *s != "N/A");
+            rows.push(json!({"title":title,"url":url.trim(),"age":date,"description":desc.trim()}));
+        }
+    }
+    results(&rows, "Exa Search")
+}
+
 async fn search(client: &Client, q: &str, key: Option<&str>) -> Result<Evidence, &'static str> {
     let doc = if let Some(token) = key {
         read(
@@ -162,21 +223,34 @@ async fn search(client: &Client, q: &str, key: Option<&str>) -> Result<Evidence,
     } else {
         &doc["query"]["search"]
     };
-    let mut sources = vec![];
+    results(
+        rows.as_array().ok_or(OFFLINE)?,
+        if key.is_some() {
+            "Brave Search"
+        } else {
+            "中文维基百科"
+        },
+    )
+}
+fn results(rows: &[Value], provider: &str) -> Result<Evidence, &'static str> {
+    let wiki = provider == "中文维基百科";
+    let mut sources: Vec<Value> = vec![];
     let mut excerpts = vec![];
-    for item in rows.as_array().ok_or(OFFLINE)?.iter().take(5) {
-        let (url, snippet) = if let Some(id) = item["pageid"].as_u64().filter(|_| key.is_none()) {
+    for item in rows.iter().take(5) {
+        let (url, snippet) = if let Some(id) = item["pageid"].as_u64().filter(|_| wiki) {
             (
                 format!("https://zh.wikipedia.org/?curid={id}"),
                 &item["snippet"],
             )
-        } else if key.is_some() {
+        } else if !wiki {
             let Some(url) = item["url"]
                 .as_str()
                 .and_then(|s| reqwest::Url::parse(s).ok())
                 .filter(|u| {
                     u.scheme() == "https"
-                        && u.has_host()
+                        && u.domain().is_some_and(|d| {
+                            d.contains('.') && !d.ends_with(".local") && !d.ends_with(".localhost")
+                        })
                         && u.username().is_empty()
                         && u.password().is_none()
                 })
@@ -191,15 +265,25 @@ async fn search(client: &Client, q: &str, key: Option<&str>) -> Result<Evidence,
             continue;
         };
         let title = plain(title);
+        let excerpt = plain(snippet);
+        if title.trim().is_empty()
+            || excerpt.trim().is_empty()
+            || sources.iter().any(|s| s["url"] == url)
+        {
+            continue;
+        }
+        let domain = reqwest::Url::parse(&url)
+            .ok()
+            .and_then(|u| u.domain().map(str::to_owned));
         sources.push(json!({"title":title,"url":url}));
-        excerpts.push(json!({"标题":title,"摘要":plain(snippet),"时间":item["age"]}));
+        excerpts.push(json!({"编号":sources.len(),"网站":domain,"标题":title,"摘要":excerpt,"时间":item["age"]}));
     }
     if sources.is_empty() {
         return Err("没有查到可靠结果，试试换一个具体的关键词。");
     }
     Ok(Evidence {
         retrieved: super::now(),
-        data: json!({"来源":if key.is_some(){"Brave Search"}else{"中文维基百科"},"检索结果":excerpts}),
+        data: json!({"来源":provider,"检索结果":excerpts}),
         sources: json!(sources),
     })
 }
@@ -223,6 +307,38 @@ mod tests {
         assert!(plan("web", "https://localhost").is_none());
         assert!(plan("weather", "北京").is_none());
         assert!(plan("commands", "月球").is_none());
+    }
+    #[test]
+    fn parse_search_results_and_limits() {
+        let response = json!({"id":1,"result":{"content":[{"text":"Title: A\nURL: https://example.org/\nPublished: N/A\nHighlights:\nFirst\nTitle: B\nURL: javascript:bad\nHighlights:\nBad\nTitle: C\nURL: https://example.org/\nHighlights:\nRepeated\nTitle: D\nURL: https://example.com/\nHighlights:\nSecond"}]}});
+        for msg in [
+            response.to_string(),
+            format!("event: message\ndata: {response}\n\n"),
+        ] {
+            let found = parse_exa(&msg).unwrap();
+            assert_eq!(found.sources.as_array().unwrap().len(), 2);
+            assert_eq!(found.data["检索结果"][1]["编号"], 2);
+            assert_eq!(found.data["检索结果"][1]["网站"], "example.com");
+        }
+        assert_eq!(
+            parse_exa(r#"{"id":1,"error":{"message":"rate limit"}}"#).err(),
+            Some(LIMITED)
+        );
+    }
+    #[tokio::test]
+    #[ignore = "calls Exa hosted web search"]
+    async fn web_lookup() {
+        let found = exa(
+            &Client::builder()
+                .timeout(Duration::from_secs(12))
+                .build()
+                .unwrap(),
+            "Rust 编程语言 官方文档",
+        )
+        .await
+        .unwrap();
+        assert!(found.sources.as_array().unwrap().len() >= 2);
+        assert!(found.data.to_string().to_lowercase().contains("rust"));
     }
     #[tokio::test]
     #[ignore = "uses public weather and encyclopedia APIs"]
