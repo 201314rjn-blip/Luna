@@ -3316,3 +3316,27 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
     margin-left: auto;
   }
 }
+
+.lookupSources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: #666b86;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.lookupSources a {
+  display: inline-block;
+  max-width: min(100%, 26ch);
+  padding: 2px 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #5042b6;
+  background: #f2f1ff;
+  text-decoration: none;
+}
+.lookupSources a:hover { text-decoration: underline; }
+.lookupSources svg { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }

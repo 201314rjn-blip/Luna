@@ -20,6 +20,7 @@ mod components;
 mod config;
 mod conversations;
 mod deepseek;
+mod lookup;
 mod modules;
 mod network;
 mod release;
@@ -53,6 +54,8 @@ struct Task {
     is_task: bool,
     #[serde(default)]
     butler_pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lookup: Option<lookup::Lookup>,
     chat: Vec<Value>,
     steps: Vec<String>,
     at: usize,
@@ -122,6 +125,7 @@ impl Task {
             self.steps.clear();
         }
         self.butler_pending = false;
+        self.lookup = None;
         self.say(true, msg);
         // New turns stay private until the chief identifies a business request.
         self.chat.last_mut().unwrap()["chat_only"] = json!(true);
@@ -140,6 +144,7 @@ impl Task {
         }
         if self.butler_pending {
             self.report(4, reply);
+            self.lookup = None;
             self.chat.last_mut().unwrap()["chat_only"] = json!(true);
             self.butler_pending = false;
             self.status = if self.is_task { "waiting" } else { "chat" }.into();
@@ -159,6 +164,7 @@ impl Task {
                     self.title = title.chars().take(40).collect()
                 }
                 if !business {
+                    self.lookup = lookup::Lookup::plan(&v["lookup"], &self.chat);
                     self.butler_pending = true;
                     return Ok(());
                 }
@@ -250,12 +256,13 @@ impl Task {
         };
         let role = match self.model_role() {
             4 => format!(
-                "你是 Luna 管家，负责日常聊天、知识问答与方案咨询。结合上下文直接回应最后一条用户消息，使用用户的语言，语气自然亲切。问候简短，咨询先给结论，再按需要解释。只输出给用户的回复正文，不输出 JSON，不播报分工，不催促立项。不声称已创建任务、执行操作或查询实时信息。无法确定时说明局限。对话 {}",
+                "你是 Luna 管家，负责日常聊天、知识问答与方案咨询。结合上下文直接回应最后一条用户消息，使用用户的语言，语气自然亲切。问候简短，咨询先给结论，再按需要解释。只输出给用户的回复正文，不输出 JSON，不播报分工，不催促立项。不声称已创建任务或执行操作。若附有本轮联网资料，依据资料回答，明确地点、当地日期与时间，区分当前天气和预报。没有本轮资料不能声称已查询或猜测实时情况，缺地点时询问城市。对话 {}",
                 json!(dialogue())
             ),
             0 => format!(
                 "你是 Luna 总指挥。结合上下文独立判断用户最新一轮的真实意图。仅输出 JSON 对象，包含 title（短标题）、reply（仅 clarify 或 develop 时填写自然简洁的中文回复）、intent（只能是 chat、clarify 或 develop）。\n\
-                chat：问候、感谢、闲聊、无关问题、知识咨询、讨论可行性或只要解释方案。交给 Luna 管家回复，你只输出 title 和 intent。已选模块、曾经开发过功能或提到业务名词都不足以立项。\n\
+                chat：问候、感谢、闲聊、无关问题、知识咨询、讨论可行性或只要解释方案。交给 Luna 管家回复，你输出 title 和 intent，需要联网时另加 lookup。已选模块、曾经开发过功能或提到业务名词都不足以立项。\n\
+                仅 chat 可选 lookup，格式 {{\"kind\":\"weather\",\"query\":\"上海\"}}。天气、气温、降雨、日出日落用 weather，query 为用户原文中的城市名，不带市，用户补充城市后继续查询天气，追问可沿用刚查询过的城市，没有地点用空字符串。查百科、公开知识资料用 wiki，查最新消息、明确要求搜索网页用 web。检索词只能摘取本轮用户原文的公开关键词，用空格分隔，不得包含隐私、地址、凭证、内部信息。普通闲聊、离线提问及用户要求不联网时省略 lookup。\n\
                 clarify：有明确的业务开发或修改请求，但缺少关键信息，只问一个最影响实现的问题。\n\
                 develop：明确要求开发或修改本机网页且信息足够，或用户补全、确认了此前需求。用一两句说明预期效果，不能声称已完成。问候中包含明确需求时按需求处理。\n\
                 拿不准用户是否要求实际开发时选 chat。复杂回复用短段落和列表，保留代码和报错原文。对话 {}",
@@ -331,10 +338,28 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
         save(db, owner, t).await.map_err(|e| e.1)?;
     }
     if t.at == 0 || t.at < t.steps.len() {
-        let reply = tokio::time::timeout(deepseek::step_timeout(t), model(db, t))
-            .await
-            .map_err(|_| "执行超时")??;
+        let evidence = if let Some(plan) = &t.lookup {
+            match plan.fetch().await {
+                Ok(found) => Some(found),
+                Err(reason) => return t.advance(reason),
+            }
+        } else {
+            None
+        };
+        let reply =
+            tokio::time::timeout(deepseek::step_timeout(t), model(db, t, evidence.as_ref()))
+                .await
+                .map_err(|_| "执行超时")??;
+        let plan = t.lookup.take();
         t.advance(&reply)?;
+        if let Some(found) = evidence {
+            let msg = t.chat.last_mut().unwrap();
+            msg["sources"] = found.sources;
+            msg["queried_at"] = json!(found.retrieved);
+            if let Some(lookup::Lookup::Weather(city)) = plan {
+                msg["weather_city"] = json!(city)
+            }
+        }
         if t.butler_pending || t.status == "chat" || t.status == "waiting" {
             return Ok(());
         }
@@ -638,6 +663,7 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
         if t["is_task"] == false {
             return None;
         }
+        t.as_object_mut()?.remove("lookup");
         t["chat"].as_array_mut()?.retain(|m| m["chat_only"] != true);
     }
     if let Some(module_id) = t["module_id"].as_i64()

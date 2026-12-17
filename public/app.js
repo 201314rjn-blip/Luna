@@ -559,6 +559,19 @@ function replyText(text) {
   return blocks.join("");
 }
 
+function lookupSources(m) {
+  if (m.agent !== 4 || !Array.isArray(m.sources)) return "";
+  const links = m.sources
+    .filter((item) => item.url?.startsWith("https://"))
+    .map(
+      (item) =>
+        `<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" title="${esc(item.title)}">${icon("external-link")}${esc(item.title)}</a>`,
+    )
+    .join("");
+  return links
+    ? `<div class="lookupSources"><span>联网查询 · ${time(m.queried_at, true)}</span>${links}</div>`
+    : "";
+}
 function speaker(agent, size = 34) {
   return (
     avatar(agent, size) +
@@ -572,7 +585,7 @@ function activeSpeaker(t) {
   if (!hasPlan(t))
     return t.status === "failed"
       ? ""
-      : `<div class="message liveAgent" role="status">${speaker(activeRole(t))}<div class="bubble">${t.butler_pending ? "正在回复…" : "正在理解你的问题…"}</div></div>`;
+      : `<div class="message liveAgent" role="status">${speaker(activeRole(t))}<div class="bubble">${t.lookup?.query ? "正在联网查询…" : t.butler_pending ? "正在回复…" : "正在理解你的问题…"}</div></div>`;
   const agent = Math.min(t.at, 3);
   if (t.at === t.steps.length)
     return `<div class="message liveAgent">${speaker(3)}<div class="bubble">${t.status === "failed" ? "源码已保存，Git 提交未完成。重试时无需重新生成网页。" : "正在提交源码…"}</div></div>`;
@@ -598,7 +611,7 @@ function chat(t) {
         m,
         i,
       ) => `<div class="message ${m.user ? "mine" : m.agent === 0 ? "handoff" : ""}" aria-label="${m.user ? "我" : "Luna " + roles[m.agent ?? 0]}">
- ${m.user ? "" : speaker(m.agent ?? 0, m.agent === 0 ? 24 : 34)}<div class="bubble${m.user ? "" : " reply"}">${m.user ? esc(m.text) : replyText(m.text)}</div>
+ ${m.user ? "" : speaker(m.agent ?? 0, m.agent === 0 ? 24 : 34)}<div class="bubble${m.user ? "" : " reply"}">${m.user ? esc(m.text) : replyText(m.text) + lookupSources(m)}</div>
  <div class="options"><button type="button" data-copy="${i}" aria-label="复制消息" title="复制消息">${icon("copy")}</button><time>${time(m.time)}</time></div>
  </div>`,
     )
