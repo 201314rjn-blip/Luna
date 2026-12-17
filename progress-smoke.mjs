@@ -1,0 +1,80 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+const browser = await chromium.launch({ channel: "msedge" });
+const p = await browser.newPage(),
+  errors = [];
+p.setDefaultTimeout(7000);
+p.on("pageerror", (e) => errors.push(e.message));
+const task = {
+  id: 101,
+  rev: 1,
+  at: 0,
+  title: "客户管理",
+  steps: ["沟通需求与分派职责", "整理并提交需求", "拆分开发任务"],
+  status: "waiting",
+  logs: [{ time: Date.now() }],
+  chat: [{ user: true, text: "创建客户资料页面", time: Date.now() }],
+};
+function update(at, status = "running", error = "") {
+  Object.assign(task, { at, status, error, rev: task.rev + 1 });
+}
+try {
+  await p.route("**/api/tasks", (route) => {
+    if (route.request().method() === "POST") {
+      const { op, id } = route.request().postDataJSON();
+      if (op !== "retry" || id !== task.id) return route.abort();
+      update(task.at);
+      return route.fulfill({ json: id });
+    }
+    return route.fulfill({ json: [task] });
+  });
+  await p.goto("http://127.0.0.1:3781/login");
+  await p.waitForSelector("#submit:enabled");
+  await p.fill("#user", "test-admin");
+  await p.fill("#password", "IsolatedTest!123");
+  if (await p.isVisible("#confirm"))
+    await p.fill("#confirm", "IsolatedTest!123");
+  await p.click("#submit");
+  await p.click(".lastPlans button");
+  await p.waitForSelector(".step.waiting");
+  assert.equal(await p.locator(".step").count(), 3);
+  assert.deepEqual(
+    (await p.locator(".step .owner").allTextContents()).map((s) => s.trim()),
+    ["Luna 总指挥", "Luna 副指挥", "Luna 指挥官"],
+  );
+  update(2);
+  await p.waitForSelector('[data-step="2"].current');
+  assert.ok(await p.isVisible(".notPlanned"));
+  task.steps.push("客户列表", "跟进记录", "筛选", "验证");
+  update(3);
+  await p.waitForSelector('[data-step="3"].current');
+  const percent = () => p.getAttribute(".meter", "aria-valuenow");
+  assert.equal(await percent(), "0");
+  update(4);
+  await p.waitForSelector('[data-step="4"][aria-current=step]');
+  assert.match(await p.textContent(".stageTitle"), /开发第 2 步，共 4 步/);
+  assert.equal(await p.textContent(".stageNow"), "跟进记录");
+  assert.equal((await p.textContent(".current .owner")).trim(), "Luna 技术官");
+  assert.equal(await percent(), "25");
+  assert.equal(await p.locator(".step:visible").count(), 4);
+  await p.click(".handoffs summary");
+  assert.equal(await p.locator(".step:visible").count(), 7);
+  await p.click("#toggleProgress");
+  await p.click("[data-show-plan]");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.waitForSelector(".messages .progress");
+  update(4, "failed", "测试中断");
+  await p.waitForSelector(".current.failed");
+  assert.equal(await percent(), "25");
+  await p.click('[data-action="retry"]');
+  await p.waitForSelector(".current.running");
+  update(7, "done");
+  await p.waitForSelector(".stageBox.state-done");
+  assert.equal(await percent(), "100");
+  assert.equal(await p.locator(".step.current").count(), 0);
+  assert.equal(await p.locator(".step.past").count(), 7);
+  assert.deepEqual(errors, []);
+  console.log("progress smoke passed");
+} finally {
+  await browser.close();
+}

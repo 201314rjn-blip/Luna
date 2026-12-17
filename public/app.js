@@ -121,32 +121,102 @@ document.addEventListener("change", (e) => {
   picker.title = picker.querySelector("span").textContent =
     selected?.name || "选择业务模块";
 });
+// The first three persisted steps are the handoffs before the development plan.
+const prepCount = 3;
+function progressOf(t) {
+  const planned = t.steps.length > prepCount;
+  const start = planned ? prepCount : 0;
+  const total = t.steps.length - start;
+  const completed = Math.max(0, Math.min(total, t.at - start));
+  const phase = planned ? "开发" : "需求准备";
+  const done = t.status === "done";
+  const index = done ? null : t.at;
+  const headline = done
+    ? "开发已完成"
+    : phase + "第 " + (completed + 1) + " 步，共 " + total + " 步";
+  const current = done ? "全部步骤已完成" : t.steps[index];
+  const owner = done ? "技术官" : role(index);
+  const percent = total ? Math.round((100 * completed) / total) : 0;
+  return {
+    planned,
+    start,
+    total,
+    completed,
+    phase,
+    done,
+    index,
+    headline,
+    current,
+    owner,
+    percent,
+  };
+}
+function progressLabel(t, i) {
+  if (i < t.at) return "已完成";
+  if (i > t.at) return "待执行";
+  return t.status === "running"
+    ? i >= prepCount
+      ? "开发中"
+      : "进行中"
+    : statusText[t.status];
+}
+function stepRows(t, start, end) {
+  return (
+    '<ol class="planRows">' +
+    t.steps
+      .slice(start, end)
+      .map((name, n) => {
+        const i = n + start,
+          active = i === t.at,
+          past = i < t.at;
+        return `<li><button data-step="${i}" ${active ? 'aria-current="step"' : ""} class="step ${past ? "past" : active ? "current " + t.status : ""}">
+  <span class="num">${n + 1}</span>
+  <span class="stepText"><strong>${esc(name)}</strong><span class="owner">${robot(Math.min(i, 3), 23)}Luna ${role(i)}</span></span>
+  <em>${past ? icon("check") : ""}${progressLabel(t, i)}</em></button></li>`;
+      })
+      .join("") +
+    "</ol>"
+  );
+}
 function timeline(t) {
-  const linked = businessModule(t?.module_id);
-  const steps =
-      t?.steps.length > 3
-        ? t.steps
-        : [
-            "沟通需求与分派职责",
-            "整理并提交需求",
-            "拆分开发任务",
-            "按步骤开发网页",
-          ],
-    at = t?.at || 0,
-    pct = Math.round((at / steps.length) * 100);
-  return `<article class="card progress"><h2>${icon("list-tree")}任务进度<span class="spacer"></span>${t?.summary ? '<button id="summary">' + icon("file-text") + "需求汇总</button>" : ""}<button data-nav="5">全部任务 ${icon("chevron-right")}</button></h2>
-<div class="overview"><div class="title"><strong>${esc(t?.title || "等待新需求")}</strong>${t ? '<span class="badge ' + t.status + '">' + statusText[t.status] + "</span>" : ""}</div>
-${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
-<div class="meter"><div style="width:${pct}%"></div></div><div class="between"><span>已完成 ${at} / ${steps.length} 步</span><b>${pct}%</b></div></div><div class="scroll">
-${steps
-  .map((name, i) => {
-    let current = i === at && t,
-      done = i < at;
-    return `<button data-step="${i}" class="step ${done ? "past" : current ? "current" : ""}"><span class="num">${done ? icon("check") : i + 1}</span><div><strong>${esc(name)}</strong><div class="owner">${robot(Math.min(i, 3), 24)}Luna ${role(i)}</div></div><span class="spacer"></span><em>${done ? "已完成" : current ? statusText[t.status] : "待执行"}</em></button>`;
-  })
-  .join("")}
-
-</div></article>`;
+  const linked = businessModule(t.module_id),
+    p = progressOf(t);
+  const open =
+    $(".handoffs")?.open && $(".handoffs")?.dataset.for === String(t.id);
+  const preparation = stepRows(t, 0, prepCount);
+  return `<article class="card progress" id="plan"><h2>${icon("list-tree")}任务进度<span class="spacer"></span>${t.summary ? '<button id="summary">' + icon("file-text") + "需求汇总</button>" : ""}<button data-nav="5">全部任务 ${icon("chevron-right")}</button></h2>
+ <div class="overview">
+ ${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
+ <div class="stageBox state-${t.status}" role="status">
+ <div class="stageTitle"><strong>${p.headline}</strong><span>${p.done ? "100%" : progressLabel(t, t.at)}</span></div>
+ ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${robot(Math.min(t.at, 3), 24)}Luna ${p.owner}</div>`}
+ <div class="meter" role="progressbar" aria-label="${p.phase}进度" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.percent}%"></div></div>
+ <div class="stageCount">${p.phase}已完成 ${p.completed} / ${p.total} 步${p.done ? "" : " · " + p.percent + "%"}</div>
+ </div></div>
+ <div class="scroll">
+ ${
+   p.planned
+     ? `<div class="planLabel">开发步骤</div>${stepRows(t, prepCount, t.steps.length)}
+ <details class="handoffs" data-for="${t.id}" ${open ? "open" : ""}><summary>需求准备 <span>3 / 3 已完成</span></summary>${preparation}</details>`
+     : `<div class="planLabel">需求准备</div>${preparation}<p class="notPlanned">指挥官完成拆分后，这里会列出开发步骤。</p>`
+ }
+ </div></article>`;
+}
+function progressBrief(t, home = false) {
+  const p = progressOf(t);
+  const target = home ? 'data-task="' + t.id + '"' : "data-show-plan";
+  return `<button ${target} class="progressBrief state-${t.status}">
+ ${robot(p.done ? 3 : Math.min(t.at, 3), 34)}
+ <span class="briefText">${home ? `<strong>${esc(t.title)}</strong>` : ""}
+ <span>${p.done ? "开发已完成 · " + p.total + " / " + p.total + " 步" : p.headline + " · " + progressLabel(t, t.at)}</span>
+ ${p.done ? "" : `<b>${esc(p.current)} · Luna ${p.owner}</b>`}</span>
+ <span class="briefLink">查看步骤${icon("chevron-right")}</span></button>`;
+}
+function ongoing() {
+  const active = tasks.filter((t) => t.status === "running");
+  const visible = active.length ? active : tasks.slice(0, 1);
+  if (!visible.length) return "";
+  return `<div class="lastPlans"><div>${active.length ? "正在进行" : "最近任务"}</div>${visible.map((t) => progressBrief(t, true)).join("")}</div>`;
 }
 const drafts = new Map();
 let historyQuery = "",
@@ -158,9 +228,10 @@ function switchThread(next) {
     id = next;
   }
   historyQuery = "";
-  progressOpen = innerWidth > 1000;
+  progressOpen = true;
   navigate(0);
-  if ($(".messages")) $(".messages").scrollTop = $(".messages").scrollHeight;
+  if ($(".messages") && !$(".messages .progress"))
+    $(".messages").scrollTop = $(".messages").scrollHeight;
   if (!next) $(".composer textarea")?.focus();
 }
 function historyList() {
@@ -352,6 +423,11 @@ document.addEventListener("click", (e) => {
       input.dispatchEvent(new Event("input"));
     }
   }
+  if (b.hasAttribute("data-show-plan")) {
+    progressOpen = true;
+    render();
+    return;
+  }
   if (b.id === "toggleProgress") {
     progressOpen = !progressOpen;
     render();
@@ -380,7 +456,7 @@ function resizeComposer() {
 function chat(t) {
   const header = threadHeader(t);
   if (!t)
-    return `<article class="card chat">${header}<div class="startChat"><h3>${robot(0, 64)}你好，我是 Luna</h3><p>今天有什么可以帮你的？</p>${composer()}</div></article>`;
+    return `<article class="card chat">${header}<div class="startChat"><h3>${robot(0, 64)}你好，我是 Luna</h3><p>今天有什么可以帮你的？</p>${composer()}${ongoing()}</div></article>`;
   const messages = t.chat
     .map(
       (
@@ -397,11 +473,11 @@ function chat(t) {
     bottom =
       `<div class="bar"><button class="outline" data-nav="4">发布平台</button><a class="primary" href="/beta/${t.id}" target="_blank" rel="noopener">${icon("play")}预览成果</a></div>` +
       composer(t);
-  else if (t.status === "running")
-    bottom = `<div class="bar pulse" role="status">${icon("loader-circle")}Luna ${role(t.at)} 正在处理第 ${t.at + 1} 步</div>`;
+  else if (t.status === "running") bottom = "";
   else bottom = composer(t);
+  const inline = matchMedia("(max-width:1000px)").matches;
   return `<article class="card chat">${header}<div class="messages" role="log">${messages}
- ${t.error ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试当前步骤</button>' : ""}</div>${bottom}</article>`;
+ ${t.error ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试当前步骤</button>' : ""}${inline && progressOpen ? timeline(t) : ""}</div>${progressOpen ? "" : progressBrief(t)}${bottom}</article>`;
 }
 document.addEventListener("click", async (e) => {
   const button = e.target.closest("button");
@@ -614,7 +690,7 @@ function records() {
     .filter((t) => page === 5 || t.status === "done")
     .map(
       (t) =>
-        `<div class="row"><button data-task="${t.id}"><div><strong>#${t.id}　${esc(t.title)}</strong><p>${time(t.chat[0].time, true)} · ${statusText[t.status]} · ${t.at}/${t.steps.length} 步</p></div></button><span class="spacer"></span>${page === 5 ? '<button data-task="' + t.id + '">查看任务 →</button>' : `<a target="_blank" rel="noopener" href="/beta/${t.id}">预览</a>${page === 4 ? `${t.published ? '<a target="_blank" rel="noopener" href="/live/' + t.id + '">打开发布页</a>' : ""}<button class="outline" data-id="${t.id}" data-action="${t.published ? "withdraw" : "publish"}">${t.published ? "撤回发布" : "发布到本机"}</button>` : '<button data-nav="4">前往发布 →</button>'}`}</div>`,
+        `<div class="row"><button data-task="${t.id}"><div><strong>#${t.id}　${esc(t.title)}</strong><p>${time(t.chat[0].time, true)} · ${statusText[t.status]}${t.steps.length ? " · " + (t.status === "done" ? "开发完成 " + progressOf(t).total + " 步" : progressOf(t).headline) : ""}</p></div></button><span class="spacer"></span>${page === 5 ? '<button data-task="' + t.id + '">查看任务 →</button>' : `<a target="_blank" rel="noopener" href="/beta/${t.id}">预览</a>${page === 4 ? `${t.published ? '<a target="_blank" rel="noopener" href="/live/' + t.id + '">打开发布页</a>' : ""}<button class="outline" data-id="${t.id}" data-action="${t.published ? "withdraw" : "publish"}">${t.published ? "撤回发布" : "发布到本机"}</button>` : '<button data-nav="4">前往发布 →</button>'}`}</div>`,
     )
     .join("");
 }
@@ -665,6 +741,8 @@ function render() {
       (t) => t.logs.at(-1)?.time > Number(localStorage["read-" + me.id] || 0),
     ),
   );
+  const panelVisible =
+    t && progressOpen && !matchMedia("(max-width:1000px)").matches;
   $("main").innerHTML =
     (page === 0
       ? ""
@@ -677,7 +755,7 @@ function render() {
           ? '<article class="card records">' +
             (records() || '<p class="empty">暂无记录</p>') +
             "</article>"
-          : `<div class="workspace ${t && progressOpen ? "withProgress" : ""}">${chat(t)}${t && progressOpen ? timeline(t) : ""}</div>`);
+          : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
   lucide.createIcons();
   for (const b of document.querySelectorAll("main [data-nav]"))
     if (!can(+b.dataset.nav)) b.remove();
@@ -696,9 +774,21 @@ function render() {
   resizeComposer();
   if ($(".messages"))
     $(".messages").scrollTop = scroll ?? $(".messages").scrollHeight;
-  const active = $(".current"),
-    panel = $(".scroll");
-  if (active && panel)
+  const inlinePlan = $(".messages .progress");
+  if (inlinePlan) {
+    const messages = $(".messages");
+    const anchor =
+      $(".messages .error") ||
+      (t.status === "waiting" && $(".messages .message:last-of-type")) ||
+      inlinePlan;
+    messages.scrollTop +=
+      anchor.getBoundingClientRect().top -
+      messages.getBoundingClientRect().top -
+      8;
+  }
+  const active = $(".progress .current"),
+    panel = $(".progress .scroll");
+  if (active && panel && !inlinePlan)
     panel.scrollTop = Math.max(
       0,
       active.getBoundingClientRect().bottom -
@@ -814,7 +904,7 @@ async function action(op, who = id) {
       if (id === who) {
         id = next;
         draft = "";
-        progressOpen = innerWidth > 1000;
+        progressOpen = true;
       }
     }
     await refresh(true);
@@ -898,10 +988,13 @@ document.onclick = (e) => {
   if (b.id === "summary") modal("需求汇总", "<p>" + esc(t.summary) + "</p>");
   if (d.step != null) {
     let i = +d.step;
+    const n = i < prepCount ? i + 1 : i - prepCount + 1;
     modal(
-      t?.steps[i] || "协作流程",
+      (i < prepCount ? "需求准备" : "开发") + "第 " + n + " 步 · " + t.steps[i],
       robot(Math.min(i, 3)) +
-        "<p>Luna " +
+        "<p>" +
+        progressLabel(t, i) +
+        " · Luna " +
         role(i) +
         " · " +
         jobs[Math.min(i, 3)] +
@@ -911,7 +1004,14 @@ document.onclick = (e) => {
             ? t?.summary
             : i === 0
               ? t?.chat[0].text
-              : t?.logs.find((x) => x.text === "已完成 · " + t.steps[i])?.text,
+              : i === 2
+                ? t.steps
+                    .slice(prepCount)
+                    .map((name, k) => k + 1 + ". " + name)
+                    .join("\n")
+                : i === t.at
+                  ? t.error
+                  : "",
         ) +
         "</p>",
     );
@@ -951,4 +1051,8 @@ window.addEventListener("storage", (e) => {
     document.body.replaceChildren();
     location.reload();
   }
+});
+
+matchMedia("(max-width:1000px)").addEventListener("change", () => {
+  if (page === 0 && me) render();
 });
