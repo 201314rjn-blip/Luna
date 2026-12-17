@@ -504,6 +504,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("/style.css", "public/style.css", "text/css"),
         ("/app.js", "public/app.js", "text/javascript"),
         ("/admin.js", "public/admin.js", "text/javascript"),
+        ("/team.jpg", "public/team.jpg", "image/jpeg"),
     ] {
         app = app.route(
             url,
@@ -526,6 +527,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("/login.css", "public/login.css", "text/css"),
         ("/login.js", "public/login.js", "text/javascript"),
         ("/night.svg", "public/night.svg", "image/svg+xml"),
+        ("/moonlight.jpg", "public/moonlight.jpg", "image/jpeg"),
         (
             "/icons.js",
             "node_modules/lucide/dist/umd/lucide.min.js",

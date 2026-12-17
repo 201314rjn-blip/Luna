@@ -39,7 +39,6 @@ let tasks = [],
   page = 0,
   draft = "",
   busy = false,
-  serial = 0,
   version = "",
   timer;
 const esc = (s) =>
@@ -56,26 +55,10 @@ const icon = (n) => '<i data-lucide="' + n + '"></i>',
       minute: "2-digit",
       hour12: false,
     });
-function robot(i, size = 68) {
-  const k = "r" + serial++,
-    c = colors[i];
-  return `<svg width="${size}" height="${size}" viewBox="0 0 100 100" class="robot">
-<defs><radialGradient id="${k}" cx=".33" cy=".18" r=".83"><stop stop-color="white"/><stop offset=".48" stop-color="#fafbff"/><stop offset=".85" stop-color="${c}" stop-opacity=".24"/><stop offset="1" stop-color="${c}" stop-opacity=".62"/></radialGradient>
-<linearGradient id="${k}b" x2=".3" y2="1"><stop stop-color="white"/><stop offset=".46" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".76"/></linearGradient>
-<linearGradient id="${k}c" x2=".2" y2="1"><stop stop-color="#495272"/><stop offset=".45" stop-color="#181f3a"/><stop offset="1" stop-color="#262b48"/></linearGradient></defs>
-<circle cx="50" cy="50" r="49" fill="${c}" opacity=".11"/>
-<ellipse cx="50" cy="86" rx="29" ry="5" fill="${c}" opacity=".18"/>
-<path d="M28 82Q30 62 50 62Q70 62 72 82Q50 98 28 82" fill="white" stroke="${c}" stroke-opacity=".3"/>
-<path d="M28 82Q30 62 50 62Q70 62 72 82Q50 98 28 82" fill="url(#${k})"/>
-<path d="M40 75L50 85L60 75" fill="${c}"/>
-<path d="M50 28V14" stroke="${c}" stroke-width="4"/><circle cx="50" cy="13" r="6" fill="url(#${k}b)"/>
-<rect x="8" y="39" width="84" height="25" rx="10" fill="url(#${k}b)"/>
-<rect x="15" y="21" width="70" height="54" rx="25" fill="white"/>
-<rect x="15" y="21" width="70" height="54" rx="25" fill="url(#${k})" stroke="${c}" stroke-opacity=".35"/>
-<rect x="22" y="31" width="56" height="36" rx="17" fill="url(#${k}c)" stroke="white" stroke-width="2"/>
-<path d="M30 40Q37 33 54 36" fill="none" stroke="white" opacity=".23" stroke-width="3" stroke-linecap="round"/>
-<g fill="none" stroke="${["#ccb4ff", "#81e5ff", "#ffcc77", "#6fffd9"][i]}" stroke-linecap="round" stroke-width="6"><path d="${i === 1 ? "M35 50q4-8 8 0m14 0q4-8 8 0" : "M39 45v7m22-7v7"}"/><path stroke-width="2.6" d="M46 55q4 4 8 0"/></g>
-${i === 0 ? '<path d="M68 8l7 8 9-6-2 14-17 3-6-13 10 3Z" fill="#ffbd42" stroke="#fff" stroke-width="1.5"/>' : i === 3 ? '<path d="M87 54q0 20-26 17" stroke="' + c + '" stroke-width="4" fill="none"/><circle cx="61" cy="71" r="4" fill="' + c + '"/>' : ""}</svg>`;
+function avatar(i, size = 68) {
+  const x = i % 2 ? "100%" : "0%";
+  const y = i >= 2 ? "100%" : "0%";
+  return `<span class="avatar" aria-hidden="true" style="--size:${size}px; background-position:${x} ${y}"></span>`;
 }
 function toast(s) {
   clearTimeout(timer);
@@ -96,7 +79,7 @@ function team(t) {
         const active = tasks.some(
           (x) => x.status === "running" && Math.min(x.at, 3) === i,
         );
-        return `<button class="card agent" data-role="${i}" style="--accent:${colors[i]}">${robot(i)}<div><strong>Luna ${r}</strong><p>${jobs[i]}</p><small class="${active ? "working" : ""}">${active ? "执行中" : "待命"}</small></div></button>`;
+        return `<button class="card agent" data-role="${i}" style="--accent:${colors[i]}">${avatar(i)}<div><strong>Luna ${r}</strong><p>${jobs[i]}</p><small class="${active ? "working" : ""}">${active ? "执行中" : "待命"}</small></div></button>`;
       })
       .join("") +
     "</div>"
@@ -195,7 +178,7 @@ function stepRows(t, start, end) {
           past = i < t.at;
         return `<li><button data-step="${i}" ${active ? 'aria-current="step"' : ""} class="step ${past ? "past" : active ? "current " + t.status : ""}">
   <span class="num">${n + 1}</span>
-  <span class="stepText"><strong>${esc(name)}</strong><span class="owner">${robot(Math.min(i, 3), 23)}Luna ${role(i)}</span></span>
+  <span class="stepText"><strong>${esc(name)}</strong><span class="owner">${avatar(Math.min(i, 3), 23)}Luna ${role(i)}</span></span>
   <em>${past ? icon("check") : ""}${progressLabel(t, i)}</em></button></li>`;
       })
       .join("") +
@@ -213,7 +196,7 @@ function timeline(t) {
  ${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
  ${versionInfo(t)}<div class="stageBox state-${t.status}" role="status">
  <div class="stageTitle"><strong>${p.headline}</strong><span>${p.done ? "100%" : progressLabel(t, t.at)}</span></div>
- ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${robot(Math.min(t.at, 3), 24)}Luna ${p.owner}</div>`}
+ ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${avatar(Math.min(t.at, 3), 24)}Luna ${p.owner}</div>`}
  <div class="meter" role="progressbar" aria-label="${p.phase}进度" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.percent}%"></div></div>
  <div class="stageCount">${p.phase}已完成 ${p.completed} / ${p.total} 步${p.done ? "" : " · " + p.percent + "%"}</div>
  </div></div>
@@ -230,7 +213,7 @@ function progressBrief(t, home = false) {
   const p = progressOf(t);
   const target = home ? 'data-task="' + t.id + '"' : "data-show-plan";
   return `<button ${target} class="progressBrief state-${t.status}">
- ${robot(p.done ? 3 : Math.min(t.at, 3), 34)}
+ ${avatar(p.done ? 3 : Math.min(t.at, 3), 34)}
  <span class="briefText">${home ? `<strong>${esc(t.title)}</strong>` : ""}
  <span>${p.done ? "开发已完成 · " + p.total + " / " + p.total + " 步" : p.headline + " · " + progressLabel(t, t.at)}</span>
  ${p.done ? "" : `<b>${esc(p.current)} · Luna ${p.owner}</b>`}</span>
@@ -426,7 +409,7 @@ function sidebar() {
 }
 function threadHeader(t) {
   return `<div class="threadHead"><button class="mobileNew fresh" title="开启新对话" aria-label="开启新对话">${icon("message-square-plus")}</button><strong>${esc(t?.title || "")}</strong><span class="spacer"></span>
- <button class="crew" title="查看协作团队">${roles.map((r, i) => robot(i, 29)).join("")}<span>协作团队</span></button>
+ <button class="crew" title="查看协作团队">${roles.map((r, i) => avatar(i, 33)).join("")}<span>协作团队</span></button>
  ${t ? '<button id="toggleProgress" title="切换任务进度" aria-expanded="' + progressOpen + '">' + icon("list-checks") + "任务进度</button>" : ""}</div>`;
 }
 document.addEventListener("click", (e) => {
@@ -480,7 +463,7 @@ function resizeComposer() {
 }
 function speaker(agent) {
   return (
-    robot(agent, 34) +
+    avatar(agent, 34) +
     '<strong class="speaker">Luna ' +
     roles[agent] +
     "</strong>"
@@ -611,7 +594,7 @@ async function loadModels() {
       .map((r) => {
         const i = r.role;
         return `<div class="card model" data-index="${i}">
- <div class="modelhead">${robot(i, 50)}<div><strong>Luna ${roles[i]}</strong><p>${jobs[i]}</p></div><span class="spacer"></span><span class="source"></span></div>
+ <div class="modelhead">${avatar(i, 50)}<div><strong>Luna ${roles[i]}</strong><p>${jobs[i]}</p></div><span class="spacer"></span><span class="source"></span></div>
  <div class="fields"><label>DeepSeek 模型<select>${data.models.map((m) => `<option ${m === r.model ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
  <label>API 密钥<input type="password" autocomplete="new-password" maxlength="512" spellcheck="false" aria-label="Luna ${roles[i]} API 密钥"></label></div>
  <div class="actions"><button class="reset">恢复默认密钥</button><span class="spacer"></span><button class="outline test">${icon("plug-zap")}测试连接</button><button class="primary save">保存</button></div>
@@ -821,7 +804,7 @@ function records() {
       .sort((a, b) => b.time - a.time)
       .map(
         (l) =>
-          `<button class="row" data-task="${l.t.id}">${robot(l.role, 40)}<div><strong>${esc(l.t.title)}</strong><p>Luna ${roles[l.role]} · ${esc(l.text)}</p></div><span class="spacer"></span>${time(l.time, true)}${icon("chevron-right")}</button>`,
+          `<button class="row" data-task="${l.t.id}">${avatar(l.role, 40)}<div><strong>${esc(l.t.title)}</strong><p>Luna ${roles[l.role]} · ${esc(l.text)}</p></div><span class="spacer"></span>${time(l.time, true)}${icon("chevron-right")}</button>`,
       )
       .join("");
   return tasks
@@ -1101,7 +1084,7 @@ document.onclick = (e) => {
   if (d.role != null)
     modal(
       "Luna " + roles[d.role],
-      robot(+d.role, 90) +
+      avatar(+d.role, 106) +
         "<p>" +
         jobs[d.role] +
         "</p><p>当前承接任务数 · " +
@@ -1144,7 +1127,7 @@ document.onclick = (e) => {
     const n = i < prepCount ? i + 1 : i - prepCount + 1;
     modal(
       (i < prepCount ? "需求准备" : "开发") + "第 " + n + " 步 · " + t.steps[i],
-      robot(Math.min(i, 3)) +
+      avatar(Math.min(i, 3)) +
         "<p>" +
         progressLabel(t, i) +
         " · Luna " +
