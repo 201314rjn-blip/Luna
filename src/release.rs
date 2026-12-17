@@ -135,36 +135,73 @@ impl Repo {
         }
         Ok(())
     }
-    fn check(&self, v: &Version, html: &str) -> Result<(String, String)> {
+    // An existing merge can be reused after withdrawal or an interrupted SQL save.
+    fn check(&self, v: &Version, html: &str) -> Result<(String, Option<String>)> {
         if v.approved.is_empty() || v.approved != v.commit || v.rejected {
             return Err("请先在 BETA 平台测试通过当前提交".into());
         }
         self.verify(v, html)?;
         let main = self.head("refs/heads/main")?;
-        let tree = self.head(&format!("{}^{{tree}}", v.commit))?;
-        if main != v.base {
-            // Recover a successful ref update if the following SQL save was interrupted.
-            let parents = self.oid(&["show", "-s", "--format=%P", &main], "")?;
-            if parents == format!("{} {}", v.base, v.commit)
-                && self.head(&format!("{main}^{{tree}}"))? == tree
-                && (v.merged.is_empty() || v.merged == main)
-            {
-                return Ok((main, tree));
+        let file = format!(
+            "{}.html",
+            v.branch.strip_prefix("feature/").ok_or("功能分支无效")?
+        );
+        let blob = self.head(&format!("{}:index.html", v.commit))?;
+        let history = self.git(&["log", "--first-parent", "--format=%H %P", &main], "")?;
+        let mut found_base = false;
+        for line in history.lines() {
+            let mut ids = line.split_whitespace();
+            let Some(hash) = ids.next() else { continue };
+            if hash == v.base {
+                found_base = true;
+                break;
             }
-            return Err("main 已更新，index.html 可能冲突。已保留功能分支，请基于最新 main 新建需求并重新测试。".into());
+            let first = ids.next();
+            if ids.next() == Some(v.commit.as_str()) && ids.next().is_none() {
+                let archived = self.oid(&["ls-tree", hash, &file], "")?;
+                let legacy = archived.is_empty()
+                    && first == Some(v.base.as_str())
+                    && self.head(&format!("{hash}^{{tree}}"))?
+                        == self.head(&format!("{}^{{tree}}", v.commit))?;
+                if (legacy || archived == format!("100644 blob {blob}\t{file}"))
+                    && (v.merged.is_empty() || v.merged == hash)
+                {
+                    return Ok((hash.to_owned(), None));
+                }
+                return Err("已合并的功能与验收版本不一致".into());
+            }
         }
-        if !v.merged.is_empty() {
-            return Err("main 已变更，无法重新发布旧版本".into());
+        if !found_base || !v.merged.is_empty() {
+            return Err("主线历史已变化，已保留功能分支，请核对主线".into());
         }
-        Ok((main, tree))
+        if !self.git(&["ls-tree", &main, &file], "")?.is_empty() {
+            return Err("主线已有同名功能文件，已阻止覆盖".into());
+        }
+        Ok((main, Some(blob)))
     }
     fn merge(&self, v: &mut Version, html: &str) -> Result<()> {
-        let (main, tree) = self.check(v, html)?;
-        if main != v.base {
+        let (main, blob) = self.check(v, html)?;
+        let Some(blob) = blob else {
             v.merged = main;
             return Ok(());
+        };
+        // Keep each approved page separately. A parallel branch must not replace
+        // the newer index.html used as the starting point for follow-up tasks.
+        let entries = self.git(&["ls-tree", &main], "")?;
+        let mut files = String::new();
+        for line in entries.lines() {
+            if main == v.base && line.ends_with("\tindex.html") {
+                continue;
+            }
+            files.push_str(line);
+            files.push('\n');
         }
-        // With an unchanged first parent the feature tree is the exact merge result.
+        if main == v.base {
+            files.push_str(&format!("100644 blob {blob}\tindex.html\n"));
+        }
+        let file = v.branch.strip_prefix("feature/").ok_or("功能分支无效")?;
+        files.push_str(&format!("100644 blob {blob}\t{file}.html\n"));
+        let tree = self.oid(&["mktree"], &files)?;
         let merge = self.oid(
             &["commit-tree", &tree, "-p", &main, "-p", &v.commit],
             &format!("合并 {} · BETA 测试通过", v.branch),
@@ -189,13 +226,18 @@ pub enum Op {
 pub struct Gate {
     module_id: i32,
     commit: String,
-    previous: Option<String>,
+    #[serde(default)]
+    label: String,
 }
 
-pub async fn gate(db: &Db, me: &super::access::Member, t: &mut Task, publish: bool) -> Api<()> {
-    let module_id = t
-        .module_id
-        .ok_or_else(|| err("请先在对话中选择业务模块并完成开发"))?;
+pub async fn gate(
+    db: &Db,
+    me: &super::access::Member,
+    t: &mut Task,
+    publish: bool,
+    label: Option<&str>,
+) -> Api<()> {
+    let module_id = t.module_id.ok_or_else(|| err("请选择要发布到的业务模块"))?;
     let module = super::modules::business_context(db, me, module_id).await?;
     let html = t.html.trim().to_ascii_lowercase();
     if t.at != t.steps.len()
@@ -214,21 +256,30 @@ pub async fn gate(db: &Db, me: &super::access::Member, t: &mut Task, publish: bo
     {
         return Err(err("请先在 BETA 平台测试通过当前提交"));
     }
-    let previous = db
-        .query_opt(
-            "SELECT version FROM active_module_releases WHERE module_id=$1",
-            &[&module_id],
-        )
-        .await
-        .map_err(err)?
-        .map(|row| row.get(0));
+    let default = format!("功能 #{}", t.id);
+    let label = if publish {
+        t.gate
+            .as_ref()
+            .map(|g| g.label.as_str())
+            .unwrap_or_default()
+    } else {
+        label.unwrap_or_default().trim()
+    };
+    let label = if label.is_empty() {
+        default
+    } else {
+        label.to_owned()
+    };
+    if label.chars().count() > 40 || label.chars().any(char::is_control) {
+        return Err(err("功能名称最多 40 个字符，不能换行"));
+    }
     let candidate = Gate {
         module_id,
         commit: v.commit.clone(),
-        previous,
+        label,
     };
     if publish && t.gate.as_ref() != Some(&candidate) {
-        return Err(err("请先检查发布门控，目标版本变化后需重新检查"));
+        return Err(err("请先检查当前功能的发布门控"));
     }
     apply(db, me.id, t, if publish { Op::Publish } else { Op::Check }).await?;
     t.gate = Some(candidate);
@@ -358,9 +409,18 @@ mod tests {
         assert_eq!(repo.head("main^2").unwrap(), a.commit);
         repo.merge(&mut a, page).unwrap();
         b.approved = b.commit.clone();
-        assert!(repo.merge(&mut b, "other").is_err());
+        repo.merge(&mut b, "other").unwrap();
+        assert_eq!(repo.head("main^1").unwrap(), a.merged);
+        assert_eq!(repo.git(&["show", "main:index.html"], "").unwrap(), page);
+        assert_eq!(repo.git(&["show", "main:task-11.html"], "").unwrap(), page);
+        assert_eq!(
+            repo.git(&["show", "main:task-12.html"], "").unwrap(),
+            "other"
+        );
+        repo.merge(&mut a, page).unwrap();
+        assert_eq!(repo.head("main").unwrap(), b.merged);
         assert_eq!(repo.head(&b.branch).unwrap(), b.commit);
-        assert_eq!(repo.start(13).unwrap().base, a.merged);
+        assert_eq!(repo.start(13).unwrap().base, b.merged);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

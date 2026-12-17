@@ -28,13 +28,24 @@ BEGIN
  END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS module_releases (
-    module_id integer PRIMARY KEY REFERENCES modules(id) CHECK(module_id >= 7),
-    task_id bigint NOT NULL UNIQUE REFERENCES tasks(id),
+    module_id integer NOT NULL REFERENCES modules(id) CHECK(module_id >= 7),
+    task_id bigint PRIMARY KEY REFERENCES tasks(id),
     version text NOT NULL CHECK(version <> ''),
     released_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- Existing installations keyed releases by module. Keep the original rows.
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='module_releases'::regclass
+             AND contype='p' AND pg_get_constraintdef(oid)='PRIMARY KEY (module_id)') THEN
+   ALTER TABLE module_releases DROP CONSTRAINT module_releases_pkey,
+      DROP CONSTRAINT module_releases_task_id_key, ADD PRIMARY KEY(task_id);
+ END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS module_releases_by_module ON module_releases(module_id,released_at DESC);
 CREATE OR REPLACE VIEW active_module_releases AS
- SELECT r.module_id,r.task_id,r.version,r.released_at
+ SELECT r.module_id,r.task_id,r.version,r.released_at,
+   coalesce(nullif(t.body#>>'{gate,label}',''),'功能 #'||r.task_id) AS label
  FROM module_releases r JOIN tasks t ON t.id=r.task_id
  JOIN conversations c ON c.id=t.conversation_id
  WHERE c.deleted_at IS NULL AND t.body->>'status'='done'

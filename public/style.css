@@ -1587,6 +1587,39 @@ nav .active .moduleTag {
   background: #eaf8f3;
   color: #176a52;
 }
+.releaseFields, .featureList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.releaseFields label {
+  min-width: 0;
+  flex: 1 1 140px;
+  color: #525c78;
+  font-size: 13px;
+}
+.releaseFields :is(select,input) {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  border: 1px solid #dddfee;
+  padding: 8px;
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+}
+.featureList button {
+  padding: 9px 14px;
+  border-radius: 10px;
+  color: #525c78;
+  background: #f3f4fd;
+  overflow-wrap: anywhere;
+}
+.featureList button[aria-pressed="true"] {
+  background: var(--purple);
+  color: white;
+}
 .officialBar {
   justify-content: space-between;
   margin: 16px 0 12px;

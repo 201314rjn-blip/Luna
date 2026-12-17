@@ -780,27 +780,34 @@ function releaseRow(t) {
   const v = t.git || {};
   const pass = !!v.commit && v.approved === v.commit && !v.rejected;
   const target = businessModule(t.module_id);
-  const current = !!v.merged && target?.release_version === v.merged;
+  const current = target?.releases?.find(
+    (r) => r.id === t.id && r.version === v.merged,
+  );
+  const options = me.modules.filter((m) => m.kind === "business");
+  const canBind = !t.module_id && !t.module_unavailable && options.length > 0;
   const checked =
     pass &&
     target &&
     t.gate?.commit === v.commit &&
     t.gate.module_id === target.id &&
-    t.gate.previous === target.release_version;
+    !!t.gate.label;
   const reason = !target
-    ? "未关联业务模块或无访问权限"
+    ? canBind
+      ? "请选择业务模块"
+      : "暂无可用业务模块或无访问权限"
     : t.published
       ? current
-        ? "当前正式版"
+        ? "已上线 · " + esc(current.label)
         : "仅个人链接"
       : !pass
         ? "等待 BETA 通过"
         : checked
           ? "门控通过 · 源码与 Git 已核对"
           : "待检查源码与 Git 主线";
-  const replacement =
-    !t.published && target?.release_version
-      ? " · 将替换 " + esc(target.release_version.slice(0, 8))
+  const fields =
+    page === 4 && !t.published && pass && (target || canBind)
+      ? `<div class="releaseFields">${canBind ? `<label>发布到<select id="target-${t.id}"><option value="">请选择业务模块</option>${options.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select></label>` : ""}
+     <label>公开功能名<input maxlength="40" id="label-${t.id}" value="${esc(t.gate?.label || "功能 #" + t.id)}"></label></div>`
       : "";
   const state = v.merged
     ? "merged"
@@ -835,7 +842,7 @@ function releaseRow(t) {
       controls += '<button class="outline" data-nav="4">前往发布 →</button>';
   } else if (t.published) {
     if (current)
-      controls += `<button class="outline" data-nav="${target.id}">打开业务模块</button>`;
+      controls += `<button class="outline" data-feature="${t.id}" data-nav="${target.id}">打开业务模块</button>`;
     controls +=
       `<a target="_blank" rel="noopener" href="/live/${t.id}">个人链接</a>` +
       actionButton("withdraw", "撤回发布");
@@ -843,7 +850,7 @@ function releaseRow(t) {
     if (!pass)
       controls +=
         '<button class="outline" data-nav="6">前往 BETA 测试</button>';
-    if (target && pass)
+    if ((target || canBind) && pass)
       controls += actionButton(
         "gate",
         checked ? "重新检查" : "检查门控",
@@ -860,7 +867,7 @@ function releaseRow(t) {
   <button data-task="${t.id}"><strong>#${t.id}　${esc(t.title)}</strong></button>
   <p>${time(t.chat[0].time, true)} <span class="review ${state}">${label}</span></p>
   ${versionInfo(t) || "<p>历史版本 · 首次登记测试时将创建分支并提交</p>"}
-  ${page === 4 ? `<div class="gateStatus ${current || checked ? "ready" : ""}"><b>${esc(target?.name || "发布门控")}</b><span>${reason}${replacement}</span></div>` : ""}
+  ${page === 4 ? `<div class="gateStatus ${current || checked ? "ready" : ""}"><b>${esc(target?.name || "发布门控")}</b><span>${reason}</span></div>${fields}` : ""}
   </div><div class="releaseActions">${controls}</div></div>`;
 }
 
@@ -991,11 +998,17 @@ async function loadComponents() {
       '<p class="error">组件加载失败 <button data-nav="-2">重试</button></p>';
   }
 }
+const selectedFeatures = new Map();
 function businessPage(m) {
-  const url = "/business/" + m.id;
-  const content = m.release_version
-    ? `<div class="officialBar"><strong>正式版 · ${esc(m.release_version.slice(0, 8))}</strong><a href="${url}" target="_blank" rel="noopener">独立打开 ↗</a></div>
-       <iframe title="${esc(m.name)}正式版" sandbox="allow-scripts" src="${url}"></iframe>`
+  const features = m.releases || [];
+  const active =
+    features.find((r) => r.id === selectedFeatures.get(m.id)) || features[0];
+  if (active) selectedFeatures.set(m.id, active.id);
+  const url = "/business/" + m.id + "?feature=" + active?.id;
+  const content = active
+    ? `<div class="featureList">${features.map((r) => `<button data-nav="${m.id}" data-feature="${r.id}" aria-pressed="${active.id === r.id}" title="任务 #${r.id}">${esc(r.label)}</button>`).join("")}</div>
+       <div class="officialBar"><strong>正式版 · ${esc(active.version.slice(0, 8))}</strong><a href="${url}" target="_blank" rel="noopener">独立打开 ↗</a></div>
+       <iframe title="${esc(active.label)}正式版" sandbox="allow-scripts" src="${url}"></iframe>`
     : '<div class="empty">此模块暂无正式版</div>';
   return `<article class="card businessPage"><h2>${icon("blocks")}模块说明 ${moduleTag(m.kind)}</h2><p>${esc(m.description || "暂无说明")}</p>${content}</article>`;
 }
@@ -1139,15 +1152,18 @@ async function refresh(force = false) {
     render();
   }
   const accountKey = (s) =>
-    JSON.stringify(s, (k, v) => (k === "release_version" ? undefined : v));
+    JSON.stringify(s, (k, v) => (k === "releases" ? undefined : v));
   if (me && accountKey(me) !== accountKey(session)) {
     location.reload();
     return;
   }
   if (me && JSON.stringify(me.modules) !== JSON.stringify(session.modules)) {
-    const previous = businessModule(page)?.release_version;
+    const previous = JSON.stringify(businessModule(page)?.releases);
     me = session;
-    if (page === 4 || previous !== businessModule(page)?.release_version)
+    if (
+      page === 4 ||
+      previous !== JSON.stringify(businessModule(page)?.releases)
+    )
       render();
   }
   if (!me) {
@@ -1212,7 +1228,12 @@ async function action(op, who = id) {
         op,
         msg: draft,
         module_id:
-          op === "ask" ? Number($("#chatModule")?.value) || null : undefined,
+          op === "ask"
+            ? Number($("#chatModule")?.value) || null
+            : op === "gate"
+              ? Number($("#target-" + who)?.value) || undefined
+              : undefined,
+        label: op === "gate" ? $("#label-" + who)?.value : undefined,
         rev: tasks.find((t) => t.id === who)?.rev || 0,
       }),
     });
@@ -1236,6 +1257,12 @@ async function action(op, who = id) {
   }
 }
 document.oninput = (e) => {
+  if (e.target.matches(".releaseFields input")) {
+    const row = e.target.closest(".releaseRow");
+    row.querySelector('[data-action="publish"]').disabled = true;
+    row.querySelector(".gateStatus").classList.remove("ready");
+    row.querySelector(".gateStatus span").textContent = "请检查发布门控";
+  }
   if (e.target.matches(".chat textarea")) {
     draft = e.target.value;
     resizeComposer();
@@ -1266,6 +1293,7 @@ document.onclick = (e) => {
     document.body.classList.toggle(phone.matches ? "mobile" : "collapse");
     updateNavigation();
   }
+  if (d.feature) selectedFeatures.set(+d.nav, +d.feature);
   if (d.nav != null) navigate(+d.nav);
   if (d.role != null)
     modal(
