@@ -51,6 +51,8 @@ struct Task {
     status: String,
     #[serde(default)]
     is_task: bool,
+    #[serde(default)]
+    butler_pending: bool,
     chat: Vec<Value>,
     steps: Vec<String>,
     at: usize,
@@ -83,6 +85,13 @@ struct Task {
     module_context: Option<Value>,
 }
 impl Task {
+    fn model_role(&self) -> usize {
+        if self.butler_pending {
+            4
+        } else {
+            self.at.min(3)
+        }
+    }
     fn feature_id(&self) -> i64 {
         self.feature.unwrap_or(self.id)
     }
@@ -112,6 +121,7 @@ impl Task {
             self.title = msg.chars().take(30).collect();
             self.steps.clear();
         }
+        self.butler_pending = false;
         self.say(true, msg);
         // New turns stay private until the chief identifies a business request.
         self.chat.last_mut().unwrap()["chat_only"] = json!(true);
@@ -128,14 +138,20 @@ impl Task {
         if reply.is_empty() {
             return Err("Agent 返回为空".into());
         }
+        if self.butler_pending {
+            self.report(4, reply);
+            self.chat.last_mut().unwrap()["chat_only"] = json!(true);
+            self.butler_pending = false;
+            self.status = if self.is_task { "waiting" } else { "chat" }.into();
+            return Ok(());
+        }
         match self.at {
             0 => {
                 let v: Value = serde_json::from_str(reply).map_err(|_| "总指挥未返回有效 JSON")?;
-                let answer = v["reply"]
+                let intent = v["intent"]
                     .as_str()
-                    .filter(|x| !x.trim().is_empty())
-                    .ok_or("缺少回复")?;
-                let intent = v["intent"].as_str().unwrap_or("chat");
+                    .filter(|x| matches!(*x, "chat" | "clarify" | "develop"))
+                    .ok_or("总指挥未返回有效的对话意图")?;
                 let business = matches!(intent, "clarify" | "develop");
                 if (business || !self.is_task)
                     && let Some(title) = v["title"].as_str().filter(|s| !s.is_empty())
@@ -143,11 +159,13 @@ impl Task {
                     self.title = title.chars().take(40).collect()
                 }
                 if !business {
-                    self.say(false, answer.trim());
-                    self.chat.last_mut().unwrap()["chat_only"] = json!(true);
-                    self.status = if self.is_task { "waiting" } else { "chat" }.into();
+                    self.butler_pending = true;
                     return Ok(());
                 }
+                let answer = v["reply"]
+                    .as_str()
+                    .filter(|x| !x.trim().is_empty())
+                    .ok_or("缺少回复")?;
                 if let Some(message) = self.chat.last_mut() {
                     message["chat_only"] = json!(false);
                     if v["title"].as_str().is_none_or(|s| s.trim().is_empty()) {
@@ -223,14 +241,21 @@ impl Task {
         let dialogue = || {
             self.chat
                 .iter()
-                .filter(|m| m.get("agent").is_none() && (self.at == 0 || m["chat_only"] != true))
+                .filter(|m| {
+                    (m.get("agent").is_none() || m["agent"] == 4)
+                        && (self.at == 0 || m["chat_only"] != true)
+                })
                 .map(|m| json!({"user":m["user"],"text":m["text"]}))
                 .collect::<Vec<_>>()
         };
-        let role = match self.at {
+        let role = match self.model_role() {
+            4 => format!(
+                "你是 Luna 管家，负责日常聊天、知识问答与方案咨询。结合上下文直接回应最后一条用户消息，使用用户的语言，语气自然亲切。问候简短，咨询先给结论，再按需要解释。只输出给用户的回复正文，不输出 JSON，不播报分工，不催促立项。不声称已创建任务、执行操作或查询实时信息。无法确定时说明局限。对话 {}",
+                json!(dialogue())
+            ),
             0 => format!(
-                "你是 Luna 总指挥。结合上下文独立判断用户最新一轮的真实意图。仅输出 JSON 对象，包含 title（短标题）、reply（自然简洁的中文回复）、intent（只能是 chat、clarify 或 develop）。\n\
-                chat：问候、感谢、闲聊、无关问题、知识咨询、讨论可行性或只要解释方案。正常回应，不引导立项、不追问开发细节、不播报分工。已选模块、曾经开发过功能或提到业务名词都不足以立项。\n\
+                "你是 Luna 总指挥。结合上下文独立判断用户最新一轮的真实意图。仅输出 JSON 对象，包含 title（短标题）、reply（仅 clarify 或 develop 时填写自然简洁的中文回复）、intent（只能是 chat、clarify 或 develop）。\n\
+                chat：问候、感谢、闲聊、无关问题、知识咨询、讨论可行性或只要解释方案。交给 Luna 管家回复，你只输出 title 和 intent。已选模块、曾经开发过功能或提到业务名词都不足以立项。\n\
                 clarify：有明确的业务开发或修改请求，但缺少关键信息，只问一个最影响实现的问题。\n\
                 develop：明确要求开发或修改本机网页且信息足够，或用户补全、确认了此前需求。用一两句说明预期效果，不能声称已完成。问候中包含明确需求时按需求处理。\n\
                 拿不准用户是否要求实际开发时选 chat。复杂回复用短段落和列表，保留代码和报错原文。对话 {}",
@@ -310,7 +335,7 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
             .await
             .map_err(|_| "执行超时")??;
         t.advance(&reply)?;
-        if t.status == "chat" || t.status == "waiting" {
+        if t.butler_pending || t.status == "chat" || t.status == "waiting" {
             return Ok(());
         }
         if t.status == "done" {
@@ -343,7 +368,7 @@ async fn run(db: Db, owner: i32, mut t: Task) {
         if let Err(e) = step(&db, owner, &mut t).await {
             t.error = e;
             t.status = "failed".into();
-            if t.is_task {
+            if t.is_task && !t.butler_pending {
                 t.log("执行失败")
             }
         }
@@ -467,7 +492,7 @@ async fn action(
         "retry" if t.status == "failed" => {
             t.error.clear();
             t.status = "running".into();
-            if t.is_task {
+            if t.is_task && !t.butler_pending {
                 t.log("重新执行")
             }
         }
@@ -747,6 +772,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("/app.js", "public/app.js", "text/javascript"),
         ("/versions.js", "public/versions.js", "text/javascript"),
         ("/admin.js", "public/admin.js", "text/javascript"),
+        ("/butler.svg", "public/butler.svg", "image/svg+xml"),
         ("/team.jpg", "public/team.jpg", "image/jpeg"),
     ] {
         app = app.route(
@@ -814,6 +840,10 @@ mod tests {
         assert!(project(&reader, json!(t)).is_none());
         t.advance(r#"{"intent":"chat","reply":"你好！","ready":true}"#)
             .unwrap();
+        assert!(t.butler_pending && t.model_role() == 4 && t.prompt().contains("Luna 管家"));
+        assert_eq!(t.chat.len(), 1);
+        t.advance("你好，今天想聊点什么？").unwrap();
+        assert_eq!(t.chat[1]["agent"], 4);
         assert!(!t.is_task && t.steps.is_empty() && t.logs.is_empty());
         assert_eq!(t.status, "chat");
         assert!(project(&reader, json!(t)).is_none());
@@ -826,12 +856,13 @@ mod tests {
             2
         );
         t.ask("帮我做一个报表");
-        assert!(t.prompt().contains("天气"));
+        assert!(t.prompt().contains("天气") && t.prompt().contains("今天想聊点什么"));
         t.advance(r#"{"intent":"clarify","reply":"报表展示哪些数据？","title":"报表"}"#)
             .unwrap();
         t.ask("谢谢你");
         t.advance(r#"{"intent":"chat","reply":"不用谢","title":"感谢"}"#)
             .unwrap();
+        t.advance("不用谢").unwrap();
         assert_eq!(t.title, "报表");
         assert_eq!(t.status, "waiting");
         t.ask("展示销售额");

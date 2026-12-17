@@ -84,9 +84,9 @@ try {
     await page.click("#menu");
     await page.click('nav [data-nav="3"]');
     await page.waitForSelector(".model");
-    assert.equal(await page.locator(".model").count(), 4);
-    assert.equal(await page.locator(".model input[type=password]").count(), 4);
-    assert.equal(await page.locator(".model .test").count(), 4);
+    assert.equal(await page.locator(".model").count(), 5);
+    assert.equal(await page.locator(".model input[type=password]").count(), 5);
+    assert.equal(await page.locator(".model .test").count(), 5);
     for (const input of await page.locator(".model input").all())
       assert.equal(await input.inputValue(), "");
     await page.locator(".model input").first().fill("test-only");
@@ -127,9 +127,13 @@ try {
         const sheet = new Image();
         sheet.src = "/team.jpg";
         await sheet.decode();
+        sheet.src = "/butler.svg";
+        await sheet.decode();
         return nodes.map((node) => getComputedStyle(node).backgroundPosition);
       });
-    assert.equal(new Set(portraits).size, 4);
+    assert.equal(new Set(portraits).size, 5);
+    await page.click('dialog [data-role="4"]');
+    assert.match(await page.locator("dialog").innerText(), /Luna 管家/);
     await page.click(".close");
     for (const width of [390, 1100, 1280, 1440]) {
       await page.setViewportSize({ width, height: 800 });

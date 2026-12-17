@@ -21,14 +21,15 @@ const $ = (s) => document.querySelector(s),
     "list-checks",
     "flask-conical",
   ],
-  roles = ["总指挥", "副指挥", "指挥官", "技术官"],
+  roles = ["总指挥", "副指挥", "指挥官", "技术官", "管家"],
   jobs = [
     "沟通需求 · 分派职责",
     "整理需求 · 汇总提交",
     "拆分需求 · 规划步骤",
     "承接任务 · 编码开发",
+    "日常聊天 · 咨询解答",
   ],
-  colors = ["#7854ed", "#3979f3", "#f19031", "#0cad97"],
+  colors = ["#7854ed", "#3979f3", "#f19031", "#0cad97", "#d35786"],
   statusText = {
     running: "进行中",
     waiting: "待补充",
@@ -58,7 +59,10 @@ const icon = (n) => '<i data-lucide="' + n + '"></i>',
       minute: "2-digit",
       hour12: false,
     });
+const activeRole = (t) => (t.butler_pending ? 4 : Math.min(t.at, 3));
 function avatar(i, size = 68) {
+  if (i === 4)
+    return `<span class="avatar" aria-hidden="true" style="--size:${size}px;background: #ffe1eb url(/butler.svg) center/cover"></span>`;
   const x = i % 2 ? "100%" : "0%";
   const y = i >= 2 ? "100%" : "0%";
   return `<span class="avatar" aria-hidden="true" style="--size:${size}px; background-position:${x} ${y}"></span>`;
@@ -80,7 +84,7 @@ function team(t) {
     roles
       .map((r, i) => {
         const active = tasks.some(
-          (x) => x.status === "running" && Math.min(x.at, 3) === i,
+          (x) => x.status === "running" && activeRole(x) === i,
         );
         return `<button class="card agent" data-role="${i}" style="--accent:${colors[i]}">${avatar(i)}<div><strong>Luna ${r}</strong><p>${jobs[i]}</p><small class="${active ? "working" : ""}">${active ? "执行中" : "待命"}</small></div></button>`;
       })
@@ -568,7 +572,7 @@ function activeSpeaker(t) {
   if (!hasPlan(t))
     return t.status === "failed"
       ? ""
-      : `<div class="message liveAgent" role="status">${speaker(0)}<div class="bubble">正在回复…</div></div>`;
+      : `<div class="message liveAgent" role="status">${speaker(activeRole(t))}<div class="bubble">${t.butler_pending ? "正在回复…" : "正在理解你的问题…"}</div></div>`;
   const agent = Math.min(t.at, 3);
   if (t.at === t.steps.length)
     return `<div class="message liveAgent">${speaker(3)}<div class="bubble">${t.status === "failed" ? "源码已保存，Git 提交未完成。重试时无需重新生成网页。" : "正在提交源码…"}</div></div>`;
@@ -791,7 +795,7 @@ async function loadModels() {
   }
 }
 function settings() {
-  return `<div class="configTitle"><h2>${icon("sliders-horizontal")}模型配置</h2><p>每个角色单独保存。测试连接使用当前填写的配置，会消耗少量 API 额度。</p></div><div id="models">正在加载模型配置…</div><article class="card records">${records()}</article>`;
+  return `<div class="configTitle"><h2>${icon("sliders-horizontal")}模型配置</h2><p>每个角色单独保存。聊天和咨询由总指挥判断，再交给管家回复。测试连接使用当前填写的配置，会消耗少量 API 额度。</p></div><div id="models">正在加载模型配置…</div><article class="card records">${records()}</article>`;
 }
 function versionInfo(t) {
   const v = t.git;
@@ -1421,12 +1425,14 @@ document.onclick = (e) => {
       avatar(+d.role, 106) +
         "<p>" +
         jobs[d.role] +
-        "</p><p>当前承接任务数 · " +
+        "</p><p>" +
+        (+d.role === 4 ? "正在回复的会话" : "当前承接任务数") +
+        " · " +
         tasks.filter(
           (t) =>
-            t.is_task !== false &&
+            (+d.role === 4 || t.is_task !== false) &&
             t.status === "running" &&
-            Math.min(t.at, 3) === +d.role,
+            activeRole(t) === +d.role,
         ).length +
         "</p>",
     );
