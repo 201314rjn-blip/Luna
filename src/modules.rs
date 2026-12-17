@@ -4,6 +4,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio_postgres::{Client, error::SqlState};
 
+pub async fn business_context(db: &Client, me: &Member, id: i32) -> Api<Value> {
+    me.check(id)?;
+    let row = db.query_opt(
+        "SELECT json_build_object('name',name,'description',description) FROM modules WHERE id=$1 AND kind='business'",
+        &[&id],
+    ).await.map_err(|_|err("无法读取业务模块"))?
+        .ok_or_else(||err("对话只能关联业务模块，不能选择底座模块"))?;
+    Ok(row.get(0))
+}
+
 pub async fn catalog(db: &Client, me: &Member) -> Api<Value> {
     let row = db
         .query_one(

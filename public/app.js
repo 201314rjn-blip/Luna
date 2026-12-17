@@ -93,7 +93,36 @@ function team(t) {
   );
 }
 const role = (i) => roles[Math.min(3, i)];
+const moduleDrafts = new Map();
+function businessModule(moduleId) {
+  return me.modules.find((m) => m.kind === "business" && m.id === moduleId);
+}
+function modulePicker(t) {
+  const options = me.modules.filter((m) => m.kind === "business");
+  const current = businessModule(
+    moduleDrafts.has(id) ? moduleDrafts.get(id) : t?.module_id,
+  );
+  const empty = options.length === 0;
+  const label = current?.name || (empty ? "暂无业务模块" : "选择业务模块");
+  return `<label class="modulePicker ${current ? "picked" : ""}" title="${esc(empty ? "暂无获授权的业务模块，可直接发送消息" : label)}">
+    ${icon("blocks")}<span>${esc(label)}</span>${icon("chevron-down")}
+    <select id="chatModule" aria-label="业务模块" ${empty ? "disabled" : ""}>
+      <option value="">${empty ? "暂无业务模块" : "不关联业务模块"}</option>
+      ${options.map((m) => `<option value="${m.id}" ${current?.id === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}
+    </select>
+  </label>`;
+}
+document.addEventListener("change", (e) => {
+  if (e.target.id !== "chatModule") return;
+  const selected = businessModule(Number(e.target.value));
+  moduleDrafts.set(id, selected?.id ?? null);
+  const picker = e.target.closest(".modulePicker");
+  picker.classList.toggle("picked", !!selected);
+  picker.title = picker.querySelector("span").textContent =
+    selected?.name || "选择业务模块";
+});
 function timeline(t) {
+  const linked = businessModule(t?.module_id);
   const steps =
       t?.steps.length > 3
         ? t.steps
@@ -107,6 +136,7 @@ function timeline(t) {
     pct = Math.round((at / steps.length) * 100);
   return `<article class="card progress"><h2>${icon("list-tree")}任务进度<span class="spacer"></span>${t?.summary ? '<button id="summary">' + icon("file-text") + "需求汇总</button>" : ""}<button data-nav="5">全部任务 ${icon("chevron-right")}</button></h2>
 <div class="overview"><div class="title"><strong>${esc(t?.title || "等待新需求")}</strong>${t ? '<span class="badge ' + t.status + '">' + statusText[t.status] + "</span>" : ""}</div>
+${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
 <div class="meter"><div style="width:${pct}%"></div></div><div class="between"><span>已完成 ${at} / ${steps.length} 步</span><b>${pct}%</b></div></div><div class="scroll">
 ${steps
   .map((name, i) => {
@@ -332,6 +362,7 @@ function composer(t) {
   return `<form class="composer">
  <textarea rows="1" maxlength="3500" aria-label="输入需求" placeholder="${t ? "继续与 Luna 对话…" : "给 Luna 发送消息"}" title="Enter 发送，Shift + Enter 换行">${esc(draft)}</textarea>
  <div class="tools">
+ ${modulePicker(t)}
  <button class="add" type="button" title="插入模板" aria-label="插入模板" aria-expanded="false" aria-controls="templates">${icon("plus")}</button>
  <div id="templates" hidden><button type="button" data-insert="页面修改">${icon("panels-top-left")}页面修改</button><button type="button" data-insert="问题反馈">${icon("bug")}问题反馈</button></div>
  <button type="button" class="templateChip" data-insert="需求模板">${icon("file-text")}需求模板</button><button type="button" class="templateChip" data-insert="验收清单">${icon("list-checks")}验收清单</button>
@@ -738,7 +769,11 @@ async function refresh(force = false) {
   if (request !== refreshing) return;
   if (v !== version || force) {
     const remaining = new Set(data.map((t) => t.id));
-    for (const t of tasks) if (!remaining.has(t.id)) drafts.delete(t.id);
+    for (const t of tasks)
+      if (!remaining.has(t.id)) {
+        drafts.delete(t.id);
+        moduleDrafts.delete(t.id);
+      }
     if (id && !remaining.has(id)) {
       id = 0;
       draft = drafts.get(0) || "";
@@ -766,6 +801,8 @@ async function action(op, who = id) {
         id: who,
         op,
         msg: draft,
+        module_id:
+          op === "ask" ? Number($("#chatModule")?.value) || null : undefined,
         rev: tasks.find((t) => t.id === who)?.rev || 0,
       }),
     });
@@ -773,6 +810,7 @@ async function action(op, who = id) {
     if (op === "ask") {
       const next = await r.json();
       drafts.delete(who);
+      moduleDrafts.delete(who);
       if (id === who) {
         id = next;
         draft = "";

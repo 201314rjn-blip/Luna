@@ -2068,3 +2068,85 @@ dialog #applyThread.danger {
 .conversation .progress .title strong {
   min-width: 0;
 }
+.conversation .composer {
+  container-type: inline-size;
+}
+.modulePicker {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  max-width: min(208px, 40%);
+  min-width: 0;
+  border-radius: 18px;
+  background: white;
+  color: #42495e;
+  border: 1px solid #dce0eb;
+}
+.modulePicker span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.modulePicker svg,
+.linkedModule svg {
+  height: 15px;
+  width: 15px;
+}
+.modulePicker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.modulePicker:has(:disabled) {
+  color: #8a91a4;
+  background: #f8f9fc;
+}
+.modulePicker select:disabled {
+  cursor: default;
+}
+.modulePicker.picked,
+.modulePicker:has(select:enabled):hover {
+  color: var(--chatBlue);
+  background: #edf2ff;
+  border-color: #b4c7ff;
+}
+.modulePicker:focus-within {
+  outline: 2px solid #7494fe;
+  outline-offset: 2px;
+}
+.linkedModule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #66728c;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  margin-top: 6px;
+}
+.conversation .tools .add {
+  order: -1;
+}
+@container (max-width:540px) {
+  .conversation .tools {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .modulePicker {
+    order: -3;
+    max-width: 100%;
+    height: 30px;
+  }
+  .conversation .tools:before {
+    content: "";
+    order: -2;
+    flex-basis: 100%;
+    height: 0;
+  }
+}
