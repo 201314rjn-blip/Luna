@@ -1,0 +1,131 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+const origin = process.env.LUNA_ISOLATED
+  ? "http://127.0.0.1:3781"
+  : "http://127.0.0.1:3780";
+const browser = await chromium.launch({ channel: "msedge" });
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 768 },
+  });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(origin);
+  await page.waitForSelector("#submit:enabled");
+  assert.equal(page.url(), origin + "/login");
+  for (const path of [
+    "/api/admin",
+    "/api/tasks",
+    "/api/models",
+    "/api/models/test",
+    "/beta/1",
+    "/live/1",
+  ]) {
+    const response = await fetch(origin + path, {
+      redirect: "manual",
+      ...(path.endsWith("/test")
+        ? { method: "POST", headers: { origin } }
+        : {}),
+    });
+    assert.equal(response.status, path.startsWith("/api/") ? 401 : 303);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    390,
+  );
+  await page.click(".eye");
+  assert.equal(await page.getAttribute("#password", "type"), "text");
+  await page.click(".eye");
+  if (!process.env.LUNA_SMOKE_PASSWORD) {
+    console.log(
+      "Login page and access guards OK. Set LUNA_SMOKE_USER and LUNA_SMOKE_PASSWORD to test the workspace.",
+    );
+  } else {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    assert.equal(await page.isVisible("#repeat"), false);
+    await page.fill("#user", process.env.LUNA_SMOKE_USER);
+    await page.fill("#password", process.env.LUNA_SMOKE_PASSWORD);
+    await page.check("#remember");
+    await page.click("#submit");
+    await page.waitForSelector('#health:text("本机服务正常")');
+    for (let i = 0; i < 7; i++) {
+      await page.click('nav button[data-nav="' + i + '"]');
+      assert.equal(
+        await page.innerText("#page"),
+        await page.innerText("nav .active .navName"),
+      );
+    }
+    await page.click('nav [data-nav="3"]');
+    await page.waitForSelector(".model");
+    assert.equal(await page.locator(".model").count(), 4);
+    assert.equal(await page.locator(".model input[type=password]").count(), 4);
+    assert.equal(await page.locator(".model .test").count(), 4);
+    for (const input of await page.locator(".model input").all())
+      assert.equal(await input.inputValue(), "");
+    await page.locator(".model input").first().fill("test-only");
+    assert.equal(
+      await page.locator(".model .result").first().innerText(),
+      "更改尚未保存",
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      390,
+    );
+    await page.setViewportSize({ width: 1366, height: 768 });
+    assert.equal(await page.locator("#new").count(), 0);
+    await page.click('nav [data-nav="0"]');
+    await page.click("#threads .fresh");
+    assert.equal(await page.locator(".step").count(), 0);
+    assert.ok(await page.isDisabled(".send"));
+    await page.click(".add");
+    await page.click('[data-insert="问题反馈"]');
+    assert.match(await page.inputValue(".composer textarea"), /复现步骤/);
+    await page.click('[data-insert="需求模板"]');
+    assert.match(await page.inputValue(".composer textarea"), /主要功能/);
+    assert.ok(await page.isEnabled(".send"));
+    await page.fill("textarea", "保留草稿");
+    await page.press("textarea", "Shift+Enter");
+    assert.equal(await page.inputValue("textarea"), "保留草稿\n");
+    await page.click(".crew");
+    assert.ok(await page.isVisible("dialog"));
+    await page.click(".close");
+    for (const width of [390, 1100, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        width,
+      );
+    }
+    const res = await fetch(origin + "/api/tasks", {
+      method: "POST",
+      headers: {
+        origin: "http://example.com",
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+    assert.equal(res.status, 403);
+    assert.deepEqual(errors, []);
+    const session = (await page.context().cookies()).find(
+      (x) => x.name === "luna_session",
+    );
+    assert.ok(
+      session.httpOnly && session.expires > Date.now() / 1000 + 6 * 86400,
+    );
+    await page.click("#logout");
+    await page.waitForURL("**/login");
+    assert.equal(
+      (
+        await fetch(origin + "/api/tasks", {
+          headers: { cookie: session.name + "=" + session.value },
+        })
+      ).status,
+      401,
+    );
+    console.log("Edge smoke OK");
+  }
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,177 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+const base = "http://127.0.0.1:3781";
+const b = await chromium.launch({ channel: "msedge" });
+const name = "user-" + randomUUID().slice(0, 6),
+  role = "审阅-" + name.slice(-6),
+  pwd = randomUUID(),
+  next = randomUUID();
+const p = await b.newPage(),
+  q = await b.newPage();
+const errors = [];
+for (const page of [p, q]) {
+  page.setDefaultTimeout(7000);
+  page.on("pageerror", (e) => errors.push(e.message));
+}
+async function login(page, user, password) {
+  await page.goto(base + "/login");
+  await page.waitForSelector("#submit:enabled");
+  await page.fill("#user", user);
+  await page.fill("#password", password);
+  if (await page.isVisible("#confirm")) await page.fill("#confirm", password);
+  await page.click("#submit");
+  await page.waitForSelector("#logout");
+}
+const api = (page, path, body) =>
+  page.evaluate(
+    async ({ path, body }) => {
+      const res = await fetch(
+        path,
+        body
+          ? {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            }
+          : {},
+      );
+      return res.status;
+    },
+    { path, body },
+  );
+const tab = async (key) => {
+  await p.click("[data-section=" + key + "]");
+  await p.waitForSelector(".managementTitle");
+};
+const confirm = async () => {
+  await p.click("#confirmChange");
+  await p.waitForSelector("dialog", { state: "hidden" });
+};
+const row = () => p.locator("tr").filter({ hasText: name });
+try {
+  await login(p, "test-admin", "IsolatedTest!123");
+  await p.click('nav [data-nav="3"]');
+  await tab("roles");
+  await p.click("[data-manage=new_role]");
+  await p.fill("#groupName", role);
+  await p.check('dialog input[value="2"]');
+  await confirm();
+  await p.waitForSelector('tr:has-text("' + role + '")');
+  const mod = "业务-" + name;
+  const data = {
+    kind: "business",
+    name: mod,
+    description: "表单与跟进",
+    roles: [],
+  };
+  assert.equal(await api(p, "/api/modules", { ...data, kind: "base" }), 400);
+  assert.equal(
+    await api(p, "/api/modules", { ...data, name: "BETA平台" }),
+    400,
+  );
+  assert.equal(await api(p, "/api/modules", { ...data, roles: [-1] }), 400);
+  await tab("modules");
+  assert.equal(await p.locator(".builtIn").count(), 7);
+  await p.click("[data-manage=new_module]");
+  await p.fill("#moduleName", mod);
+  await p.fill("#moduleDesc", data.description);
+  await p
+    .locator("dialog label")
+    .filter({ hasText: role })
+    .locator("input")
+    .check();
+  await confirm();
+  await p.locator("nav button").filter({ hasText: mod }).waitFor();
+  assert.equal(await api(p, "/api/modules", data), 400);
+  await tab("users");
+  await p.click("[data-manage=create]");
+  await p.fill("#account", name);
+  await p.selectOption("#group", { label: role });
+  await p.fill("#newPass", pwd);
+  await confirm();
+  await row().waitFor();
+  await login(q, name, pwd);
+  await q.waitForSelector('nav [data-nav="2"]');
+  assert.equal(await q.locator("nav button").count(), 2);
+  assert.equal(await api(q, "/api/modules", data), 403);
+  await q.locator("nav button").filter({ hasText: mod }).click();
+  assert.equal(await q.innerText(".businessPage p"), data.description);
+  await q.reload();
+  await q.locator("nav button").filter({ hasText: mod }).waitFor();
+  for (const path of ["/api/admin", "/api/models", "/beta/1", "/live/1"])
+    assert.equal(await api(q, path), 403, path);
+  for (const op of ["publish", "retry"])
+    assert.equal(await api(q, "/api/tasks", { id: 1, op, rev: 1 }), 403);
+  assert.equal(
+    await api(q, "/api/admin", { op: "enable", id: 1, enabled: false }),
+    403,
+  );
+  assert.equal(
+    await api(p, "/api/admin", { op: "enable", id: 1, enabled: false }),
+    400,
+  );
+  await tab("roles");
+  await p
+    .locator("tr")
+    .filter({ hasText: role })
+    .locator("[data-manage=open]")
+    .click();
+  await p.uncheck('.grant input[value="2"]');
+  await p.click("[data-manage=permissions]");
+  await q.waitForSelector(".businessPage");
+  assert.equal(await api(q, "/api/tasks"), 403);
+  await p
+    .locator(".grant label")
+    .filter({ hasText: mod })
+    .locator("input")
+    .uncheck();
+  await p.check('.grant input[value="3"]');
+  await p.click("[data-manage=permissions]");
+  await q.waitForSelector(".model");
+  assert.equal(
+    await q.locator("nav button").filter({ hasText: mod }).count(),
+    0,
+  );
+  assert.equal(await api(q, "/api/models"), 200);
+  assert.equal(await api(q, "/api/admin"), 403);
+  assert.equal(await api(q, "/api/tasks"), 403);
+  assert.equal(await q.locator(".tabs button").count(), 1);
+  await tab("users");
+  await row().locator("[data-manage=assign]").click();
+  await p.selectOption("#group", { label: "协作成员" });
+  await confirm();
+  await q.waitForSelector('nav [data-nav="0"]');
+  assert.equal(await api(q, "/api/models"), 403);
+  await row().locator("[data-manage=reset]").click();
+  await p.fill("#newPass", next);
+  await confirm();
+  await q.waitForURL("**/login");
+  const auth = (password) =>
+    api(q, "/api/session", {
+      username: name,
+      password,
+      remember: false,
+      setup: false,
+    });
+  assert.equal(await auth(pwd), 401);
+  await login(q, name, next);
+  await row().locator("[data-manage=enable]").click();
+  await confirm();
+  await q.waitForURL("**/login");
+  assert.equal(await auth(next), 401);
+  await row().locator("[data-manage=enable]").click();
+  await confirm();
+  await login(q, name, next);
+  await tab("roles");
+  await p
+    .locator("tr")
+    .filter({ hasText: role })
+    .locator("[data-manage=remove]")
+    .click();
+  await confirm();
+  assert.deepEqual(errors, []);
+  console.log("Access smoke OK");
+} finally {
+  await b.close();
+}

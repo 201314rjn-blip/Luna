@@ -1,0 +1,916 @@
+let me;
+const can = (i) => me?.platforms.includes(i);
+const $ = (s) => document.querySelector(s),
+  icons = [
+    "users",
+    "scroll-text",
+    "mail",
+    "settings",
+    "rocket",
+    "list-checks",
+    "flask-conical",
+  ],
+  roles = ["总指挥", "副指挥", "指挥官", "技术官"],
+  jobs = [
+    "沟通需求 · 分派职责",
+    "整理需求 · 汇总提交",
+    "拆分需求 · 规划步骤",
+    "承接任务 · 编码开发",
+  ],
+  colors = ["#7854ed", "#3979f3", "#f19031", "#0cad97"],
+  statusText = {
+    running: "进行中",
+    waiting: "待补充",
+    failed: "执行失败",
+    done: "已完成",
+  };
+let tasks = [],
+  id = 0,
+  page = 0,
+  draft = "",
+  busy = false,
+  serial = 0,
+  version = "",
+  timer;
+const esc = (s) =>
+  String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const icon = (n) => '<i data-lucide="' + n + '"></i>',
+  time = (t, date = false) =>
+    new Date(t).toLocaleString("zh-CN", {
+      ...(date ? { month: "2-digit", day: "2-digit" } : {}),
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+function robot(i, size = 68) {
+  const k = "r" + serial++,
+    c = colors[i];
+  return `<svg width="${size}" height="${size}" viewBox="0 0 100 100" class="robot">
+<defs><radialGradient id="${k}" cx=".33" cy=".18" r=".83"><stop stop-color="white"/><stop offset=".48" stop-color="#fafbff"/><stop offset=".85" stop-color="${c}" stop-opacity=".24"/><stop offset="1" stop-color="${c}" stop-opacity=".62"/></radialGradient>
+<linearGradient id="${k}b" x2=".3" y2="1"><stop stop-color="white"/><stop offset=".46" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".76"/></linearGradient>
+<linearGradient id="${k}c" x2=".2" y2="1"><stop stop-color="#495272"/><stop offset=".45" stop-color="#181f3a"/><stop offset="1" stop-color="#262b48"/></linearGradient></defs>
+<circle cx="50" cy="50" r="49" fill="${c}" opacity=".11"/>
+<ellipse cx="50" cy="86" rx="29" ry="5" fill="${c}" opacity=".18"/>
+<path d="M28 82Q30 62 50 62Q70 62 72 82Q50 98 28 82" fill="white" stroke="${c}" stroke-opacity=".3"/>
+<path d="M28 82Q30 62 50 62Q70 62 72 82Q50 98 28 82" fill="url(#${k})"/>
+<path d="M40 75L50 85L60 75" fill="${c}"/>
+<path d="M50 28V14" stroke="${c}" stroke-width="4"/><circle cx="50" cy="13" r="6" fill="url(#${k}b)"/>
+<rect x="8" y="39" width="84" height="25" rx="10" fill="url(#${k}b)"/>
+<rect x="15" y="21" width="70" height="54" rx="25" fill="white"/>
+<rect x="15" y="21" width="70" height="54" rx="25" fill="url(#${k})" stroke="${c}" stroke-opacity=".35"/>
+<rect x="22" y="31" width="56" height="36" rx="17" fill="url(#${k}c)" stroke="white" stroke-width="2"/>
+<path d="M30 40Q37 33 54 36" fill="none" stroke="white" opacity=".23" stroke-width="3" stroke-linecap="round"/>
+<g fill="none" stroke="${["#ccb4ff", "#81e5ff", "#ffcc77", "#6fffd9"][i]}" stroke-linecap="round" stroke-width="6"><path d="${i === 1 ? "M35 50q4-8 8 0m14 0q4-8 8 0" : "M39 45v7m22-7v7"}"/><path stroke-width="2.6" d="M46 55q4 4 8 0"/></g>
+${i === 0 ? '<path d="M68 8l7 8 9-6-2 14-17 3-6-13 10 3Z" fill="#ffbd42" stroke="#fff" stroke-width="1.5"/>' : i === 3 ? '<path d="M87 54q0 20-26 17" stroke="' + c + '" stroke-width="4" fill="none"/><circle cx="61" cy="71" r="4" fill="' + c + '"/>' : ""}</svg>`;
+}
+function toast(s) {
+  clearTimeout(timer);
+  $("#toast").hidden = false;
+  $("#toast").textContent = s;
+  timer = setTimeout(() => ($("#toast").hidden = true), 3500);
+}
+function modal(title, html) {
+  $("#detail").innerHTML = "<h2>" + esc(title) + "</h2>" + html;
+  $("dialog").showModal();
+  lucide.createIcons();
+}
+function team(t) {
+  return (
+    '<div class="team">' +
+    roles
+      .map((r, i) => {
+        const active = tasks.some(
+          (x) => x.status === "running" && Math.min(x.at, 3) === i,
+        );
+        return `<button class="card agent" data-role="${i}" style="--accent:${colors[i]}">${robot(i)}<div><strong>Luna ${r}</strong><p>${jobs[i]}</p><small class="${active ? "working" : ""}">${active ? "执行中" : "待命"}</small></div></button>`;
+      })
+      .join("") +
+    "</div>"
+  );
+}
+const role = (i) => roles[Math.min(3, i)];
+function timeline(t) {
+  const steps =
+      t?.steps.length > 3
+        ? t.steps
+        : [
+            "沟通需求与分派职责",
+            "整理并提交需求",
+            "拆分开发任务",
+            "按步骤开发网页",
+          ],
+    at = t?.at || 0,
+    pct = Math.round((at / steps.length) * 100);
+  return `<article class="card progress"><h2>${icon("list-tree")}任务进度<span class="spacer"></span>${t?.summary ? '<button id="summary">' + icon("file-text") + "需求汇总</button>" : ""}<button data-nav="5">全部任务 ${icon("chevron-right")}</button></h2>
+<div class="overview"><div class="title"><strong>${esc(t?.title || "等待新需求")}</strong>${t ? '<span class="badge ' + t.status + '">' + statusText[t.status] + "</span>" : ""}</div>
+<div class="meter"><div style="width:${pct}%"></div></div><div class="between"><span>已完成 ${at} / ${steps.length} 步</span><b>${pct}%</b></div></div><div class="scroll">
+${steps
+  .map((name, i) => {
+    let current = i === at && t,
+      done = i < at;
+    return `<button data-step="${i}" class="step ${done ? "past" : current ? "current" : ""}"><span class="num">${done ? icon("check") : i + 1}</span><div><strong>${esc(name)}</strong><div class="owner">${robot(Math.min(i, 3), 24)}Luna ${role(i)}</div></div><span class="spacer"></span><em>${done ? "已完成" : current ? statusText[t.status] : "待执行"}</em></button>`;
+  })
+  .join("")}
+
+</div></article>`;
+}
+const drafts = new Map();
+let historyQuery = "",
+  progressOpen = true;
+function switchThread(next) {
+  if (next !== id) {
+    drafts.set(id, draft);
+    draft = drafts.get(next) || "";
+    id = next;
+  }
+  historyQuery = "";
+  progressOpen = innerWidth > 1000;
+  navigate(0);
+  if ($(".messages")) $(".messages").scrollTop = $(".messages").scrollHeight;
+  if (!next) $(".composer textarea")?.focus();
+}
+function historyList() {
+  // The API returns the newest version first. Show each conversation only once.
+  const latest = new Map();
+  for (const t of tasks) {
+    const key = t.conversation ?? t.id;
+    if (!latest.has(key)) latest.set(key, t);
+  }
+  const query = historyQuery.trim().toLowerCase();
+  const matches = [...latest.values()].filter(
+    (t) =>
+      !query ||
+      [t.title, ...t.chat.map((m) => m.text)].some((s) =>
+        s.toLowerCase().includes(query),
+      ),
+  );
+  matches.sort(
+    (a, b) =>
+      (b.pinned || 0) - (a.pinned || 0) ||
+      b.chat.at(-1).time - a.chat.at(-1).time,
+  );
+  const active = tasks.find((t) => t.id === id);
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  let group = "";
+  return (
+    matches
+      .map((t) => {
+        const ts = t.chat.at(-1).time;
+        const label = t.pinned
+          ? "置顶"
+          : ts >= midnight
+            ? "今天"
+            : ts >= midnight - 86400000
+              ? "昨天"
+              : ts >= midnight - 6 * 86400000
+                ? "最近 7 天"
+                : "更早";
+        const heading =
+          label !== group ? '<div class="dateGroup">' + label + "</div>" : "";
+        group = label;
+        return (
+          heading +
+          `<div class="threadRow ${active && (active.conversation ?? active.id) === (t.conversation ?? t.id) ? "selected" : ""}">
+    <button class="thread" data-task="${t.id}" title="${esc(t.title)}">${t.pinned ? icon("pin") : ""}<span>${esc(t.title)}</span>${t.status === "running" ? '<i class="runningDot" title="进行中"></i>' : t.status === "failed" ? icon("circle-alert") : ""}</button>
+    <button class="threadMore" data-more="${t.id}" aria-label="管理对话 ${esc(t.title)}" aria-haspopup="true" title="更多操作">${icon("ellipsis")}</button></div>`
+        );
+      })
+      .join("") ||
+    '<p class="noThreads">' + (query ? "未找到对话" : "暂无历史对话") + "</p>"
+  );
+}
+function openThreadMenu(b, t) {
+  const menu = $("#threadMenu");
+  if (!t || !menu) return;
+  menu.innerHTML = `<button data-edit="rename">${icon("pencil")}重命名</button>
+  <button data-edit="${t.pinned ? "unpin" : "pin"}">${icon(t.pinned ? "pin-off" : "pin")}${t.pinned ? "取消置顶" : "置顶"}</button>
+  <button data-edit="delete" class="danger">${icon("trash-2")}删除</button>`;
+  lucide.createIcons();
+  const rect = b.getBoundingClientRect();
+  menu.showPopover();
+  menu.style.left =
+    Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.left)) + "px";
+  menu.style.top =
+    Math.max(
+      8,
+      Math.min(innerHeight - menu.offsetHeight - 8, rect.bottom + 3),
+    ) + "px";
+  menu.querySelector("button").focus();
+  menu.onclick = (e) => {
+    const op = e.target.closest("button")?.dataset.edit;
+    if (!op) return;
+    menu.hidePopover();
+    if (op === "pin" || op === "unpin") {
+      editThread(t, op);
+      return;
+    }
+    const rename = op === "rename";
+    modal(
+      rename ? "重命名对话" : "删除对话？",
+      `<div class="adminEditor" data-thread="${t.conversation}">${
+        rename
+          ? '<label>对话名称<input id="threadTitle" maxlength="60" autocomplete="off" value="' +
+            esc(t.title) +
+            '"></label>'
+          : "<p>将删除「" +
+            esc(t.title) +
+            "」及其所有历史版本。相关任务、消息和日志会从列表移除，预览和发布链接也会失效。</p>"
+      }
+     <div class="error" role="alert"></div><div class="actions"><button id="cancel">取消</button><button id="applyThread" class="primary ${rename ? "" : "danger"}">${rename ? "保存" : "删除"}</button></div></div>`,
+    );
+    $("#cancel").onclick = () => $("dialog").close();
+    $("#applyThread").onclick = () =>
+      editThread(t, op, $("#threadTitle")?.value.trim());
+    if (rename) {
+      const input = $("#threadTitle");
+      input.focus();
+      input.select();
+      input.onkeydown = (e) => {
+        if (e.key === "Enter" && !e.isComposing) $("#applyThread").click();
+      };
+    } else $("#cancel").focus();
+  };
+}
+async function editThread(t, op, title) {
+  const control = $("#applyThread");
+  const warning = $("#detail [role=alert]");
+  if (control) control.disabled = true;
+  try {
+    if (op === "rename" && !title) throw Error("请输入对话名称");
+    const r = await fetch("/api/conversations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Luna-Account": String(me.id),
+      },
+      body: JSON.stringify({
+        op,
+        title,
+        id: t.conversation,
+        revision: t.editRev,
+      }),
+    });
+    if (r.status === 401) {
+      location.reload();
+      return;
+    }
+    if (!r.ok)
+      throw Error(
+        [400, 404, 409].includes(r.status)
+          ? await r.text()
+          : "无法更新对话，请重试",
+      );
+    if (control?.isConnected) $("dialog").close();
+    await refresh(true);
+    if (op === "pin" && $(".history")) $(".history").scrollTop = 0;
+    toast(
+      {
+        rename: "已重命名",
+        pin: "已置顶",
+        unpin: "已取消置顶",
+        delete: "已删除对话",
+      }[op],
+    );
+  } catch (e) {
+    if (warning?.isConnected) warning.textContent = e.message;
+    else toast(e.message);
+  } finally {
+    if (control) control.disabled = false;
+  }
+}
+function sidebar() {
+  document.body.classList.toggle("conversation", page === 0);
+  $("#threads")?.remove();
+  if (page !== 0) return;
+  $("nav").insertAdjacentHTML(
+    "afterend",
+    `<div id="threads"><div class="threadTools"><button class="fresh">${icon("message-square-plus")}开启新对话</button><button class="searchThreads" title="搜索对话" aria-label="搜索对话">${icon("search")}</button></div>
+ <input id="query" type="search" value="${esc(historyQuery)}" placeholder="搜索对话" aria-label="搜索历史对话" ${historyQuery ? "" : "hidden"}>
+ <div class="history">${historyList()}</div><div id="threadMenu" popover="auto"></div></div>`,
+  );
+  $("#query").oninput = (e) => {
+    historyQuery = e.target.value;
+    $(".history").innerHTML = historyList();
+    lucide.createIcons();
+  };
+}
+function threadHeader(t) {
+  return `<div class="threadHead"><button class="mobileNew fresh" title="开启新对话" aria-label="开启新对话">${icon("message-square-plus")}</button><strong>${esc(t?.title || "")}</strong><span class="spacer"></span>
+ <button class="crew" title="查看协作团队">${roles.map((r, i) => robot(i, 29)).join("")}<span>协作团队</span></button>
+ ${t ? '<button id="toggleProgress" title="切换任务进度" aria-expanded="' + progressOpen + '">' + icon("list-checks") + "任务进度</button>" : ""}</div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.more)
+    openThreadMenu(
+      b,
+      tasks.find((t) => t.id === +b.dataset.more),
+    );
+  if (b.matches(".fresh")) switchThread(0);
+  if (b.matches(".crew")) modal("协作团队", team());
+  if (b.matches(".searchThreads")) {
+    const input = $("#query");
+    input.hidden = !input.hidden;
+    if (!input.hidden) input.focus();
+    else {
+      input.value = "";
+      input.dispatchEvent(new Event("input"));
+    }
+  }
+  if (b.id === "toggleProgress") {
+    progressOpen = !progressOpen;
+    render();
+  }
+});
+
+function composer(t) {
+  return `<form class="composer">
+ <textarea rows="1" maxlength="3500" aria-label="输入需求" placeholder="${t ? "继续与 Luna 对话…" : "给 Luna 发送消息"}" title="Enter 发送，Shift + Enter 换行">${esc(draft)}</textarea>
+ <div class="tools">
+ <button class="add" type="button" title="插入模板" aria-label="插入模板" aria-expanded="false" aria-controls="templates">${icon("plus")}</button>
+ <div id="templates" hidden><button type="button" data-insert="页面修改">${icon("panels-top-left")}页面修改</button><button type="button" data-insert="问题反馈">${icon("bug")}问题反馈</button></div>
+ <button type="button" class="templateChip" data-insert="需求模板">${icon("file-text")}需求模板</button><button type="button" class="templateChip" data-insert="验收清单">${icon("list-checks")}验收清单</button>
+ <span class="spacer"></span>
+ <button class="send" type="submit" aria-label="发送" title="发送 (Enter)" disabled>${icon("arrow-up")}</button>
+ </div></form>`;
+}
+function resizeComposer() {
+  const field = $(".composer textarea");
+  if (!field) return;
+  field.style.height = "auto";
+  field.style.height = field.scrollHeight + "px";
+  $(".composer .send").disabled = busy || !field.value.trim();
+}
+function chat(t) {
+  const header = threadHeader(t);
+  if (!t)
+    return `<article class="card chat">${header}<div class="startChat"><h3>${robot(0, 64)}你好，我是 Luna</h3><p>今天有什么可以帮你的？</p>${composer()}</div></article>`;
+  const messages = t.chat
+    .map(
+      (
+        m,
+        i,
+      ) => `<div class="message ${m.user ? "mine" : ""}" aria-label="${m.user ? "我" : "Luna 总指挥"}">
+ ${m.user ? "" : robot(0, 34)}<div class="bubble">${esc(m.text)}</div>
+ <div class="options"><button type="button" data-copy="${i}" aria-label="复制消息" title="复制消息">${icon("copy")}</button><time>${time(m.time)}</time></div>
+ </div>`,
+    )
+    .join("");
+  let bottom;
+  if (t.status === "done")
+    bottom =
+      `<div class="bar"><button class="outline" data-nav="4">发布平台</button><a class="primary" href="/beta/${t.id}" target="_blank" rel="noopener">${icon("play")}预览成果</a></div>` +
+      composer(t);
+  else if (t.status === "running")
+    bottom = `<div class="bar pulse" role="status">${icon("loader-circle")}Luna ${role(t.at)} 正在处理第 ${t.at + 1} 步</div>`;
+  else bottom = composer(t);
+  return `<article class="card chat">${header}<div class="messages" role="log">${messages}
+ ${t.error ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试当前步骤</button>' : ""}</div>${bottom}</article>`;
+}
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest("button");
+  const menu = $("#templates");
+  if (menu) {
+    const open = button?.matches(".add") && menu.hidden;
+    menu.hidden = !open;
+    $(".add").setAttribute("aria-expanded", String(open));
+    if (open) menu.querySelector("button").focus();
+  }
+  if (!button) return;
+
+  if (button.dataset.insert) {
+    const field = $(".composer textarea");
+    const text = {
+      需求模板: "目标：\n使用场景：\n主要功能：",
+      验收清单: "验收清单：\n- \n- ",
+      页面修改: "修改位置：\n期望效果：\n需要保留的内容：",
+      问题反馈: "遇到的问题：\n复现步骤：\n预期行为：",
+    }[button.dataset.insert];
+    if (
+      field.value.length +
+        text.length -
+        field.selectionEnd +
+        field.selectionStart >
+      field.maxLength
+    ) {
+      toast("已达到输入长度限制");
+      return;
+    }
+    field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
+    draft = field.value;
+    field.focus();
+    resizeComposer();
+  }
+  if (button.dataset.copy !== undefined) {
+    const message = tasks.find((x) => x.id === id)?.chat[
+      Number(button.dataset.copy)
+    ];
+    if (!message) return;
+    try {
+      await navigator.clipboard.writeText(message.text);
+      button.innerHTML = icon("check");
+      lucide.createIcons();
+      setTimeout(() => {
+        button.innerHTML = icon("copy");
+        lucide.createIcons();
+      }, 1500);
+    } catch {
+      toast("无法复制，请选择文字手动复制");
+    }
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("#templates") && !$("#templates").hidden) {
+    $("#templates").hidden = true;
+    $(".add").setAttribute("aria-expanded", "false");
+    $(".add").focus();
+  }
+});
+window.addEventListener("resize", resizeComposer);
+async function loadModels() {
+  const box = $("#models");
+  try {
+    const response = await fetch("/api/models");
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!box.isConnected) return;
+    box.innerHTML = data.roles
+      .map((r) => {
+        const i = r.role;
+        return `<div class="card model" data-index="${i}">
+ <div class="modelhead">${robot(i, 50)}<div><strong>Luna ${roles[i]}</strong><p>${jobs[i]}</p></div><span class="spacer"></span><span class="source"></span></div>
+ <div class="fields"><label>DeepSeek 模型<select>${data.models.map((m) => `<option ${m === r.model ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+ <label>API 密钥<input type="password" autocomplete="new-password" maxlength="512" spellcheck="false" aria-label="Luna ${roles[i]} API 密钥"></label></div>
+ <div class="actions"><button class="reset">恢复默认密钥</button><span class="spacer"></span><button class="outline test">${icon("plug-zap")}测试连接</button><button class="primary save">保存</button></div>
+ <div class="result" role="status"></div>
+ </div>`;
+      })
+      .join("");
+    lucide.createIcons();
+    for (const card of box.children) {
+      const r = data.roles[+card.dataset.index],
+        find = (q) => card.querySelector(q);
+      const input = find("input"),
+        select = find("select"),
+        resetBtn = find(".reset"),
+        result = find(".result"),
+        source = find(".source");
+      let reset = false;
+      function update() {
+        const entered = !!input.value.trim();
+        source.textContent = entered
+          ? "新密钥待保存"
+          : reset
+            ? "待恢复"
+            : r.custom
+              ? "独立密钥"
+              : data.hasDefault
+                ? "默认密钥"
+                : "未配置";
+        input.placeholder = reset
+          ? "将使用默认密钥"
+          : r.custom || data.hasDefault
+            ? "留空保留现有密钥"
+            : "请输入 API 密钥";
+        resetBtn.hidden = !r.custom || !data.hasDefault || entered;
+        resetBtn.textContent = reset ? "取消恢复" : "恢复默认密钥";
+        result.className = "result";
+        result.textContent =
+          entered || reset || select.value !== r.model ? "更改尚未保存" : "";
+      }
+      input.oninput = () => {
+        reset = false;
+        update();
+      };
+      select.onchange = update;
+      resetBtn.onclick = () => {
+        reset = !reset;
+        update();
+      };
+      async function send(test) {
+        const body = {
+          role: r.role,
+          revision: r.revision,
+          model: select.value,
+          key: input.value.trim(),
+          reset,
+        };
+        const controls = card.querySelectorAll("button,input,select");
+        controls.forEach((x) => (x.disabled = true));
+        result.textContent = test ? "正在测试连接…" : "正在保存…";
+        result.className = "result";
+        try {
+          const res = await fetch("/api/models" + (test ? "/test" : ""), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok)
+            throw Error(
+              res.status === 400 ? await res.text() : "请求失败，请检查服务",
+            );
+          const answer = await res.json();
+          if (test) {
+            const dirty = body.model !== r.model || body.key || reset;
+            result.textContent =
+              "连接成功 · " +
+              answer.ms +
+              " ms" +
+              (dirty ? " · 更改尚未保存" : "");
+          } else {
+            r.model = body.model;
+            r.revision = answer.revision;
+            r.custom = !reset && (!!body.key || r.custom);
+            reset = false;
+            input.value = "";
+            update();
+            result.textContent = "已保存，下次调用生效";
+          }
+          result.classList.add("success");
+        } catch (e) {
+          result.classList.add("error");
+          result.textContent = e.message;
+        } finally {
+          controls.forEach((x) => (x.disabled = false));
+        }
+      }
+      find(".test").onclick = () => send(true);
+      find(".save").onclick = () => send(false);
+      update();
+    }
+  } catch {
+    box.innerHTML =
+      '<p class="error">无法读取配置 <button data-nav="3">重新加载</button></p>';
+  }
+}
+function settings() {
+  return `<div class="configTitle"><h2>${icon("sliders-horizontal")}模型配置</h2><p>每个角色单独保存。测试连接使用当前填写的配置，会消耗少量 API 额度。</p></div><div id="models">正在加载模型配置…</div><article class="card records">${records()}</article>`;
+}
+function records() {
+  if (page === 3)
+    return [
+      ["运行环境", "本机工作空间 · Rust / Axum"],
+      ["数据库", "PostgreSQL · 127.0.0.1:15432"],
+      ["网页服务", location.origin],
+      ["通知", '<button class="outline" id="read">全部标为已读</button>'],
+    ]
+      .map(
+        ([k, v]) =>
+          '<div class="row"><b>' +
+          k +
+          '</b><span class="spacer"></span>' +
+          v +
+          "</div>",
+      )
+      .join("");
+  if (page <= 2)
+    return tasks
+      .flatMap((t) =>
+        (page === 2 ? t.logs.slice(-1) : t.logs).map((l) => ({ ...l, t })),
+      )
+      .sort((a, b) => b.time - a.time)
+      .map(
+        (l) =>
+          `<button class="row" data-task="${l.t.id}">${robot(l.role, 40)}<div><strong>${esc(l.t.title)}</strong><p>Luna ${roles[l.role]} · ${esc(l.text)}</p></div><span class="spacer"></span>${time(l.time, true)}${icon("chevron-right")}</button>`,
+      )
+      .join("");
+  return tasks
+    .filter((t) => page === 5 || t.status === "done")
+    .map(
+      (t) =>
+        `<div class="row"><button data-task="${t.id}"><div><strong>#${t.id}　${esc(t.title)}</strong><p>${time(t.chat[0].time, true)} · ${statusText[t.status]} · ${t.at}/${t.steps.length} 步</p></div></button><span class="spacer"></span>${page === 5 ? '<button data-task="' + t.id + '">查看任务 →</button>' : `<a target="_blank" rel="noopener" href="/beta/${t.id}">预览</a>${page === 4 ? `${t.published ? '<a target="_blank" rel="noopener" href="/live/' + t.id + '">打开发布页</a>' : ""}<button class="outline" data-id="${t.id}" data-action="${t.published ? "withdraw" : "publish"}">${t.published ? "撤回发布" : "发布到本机"}</button>` : '<button data-nav="4">前往发布 →</button>'}`}</div>`,
+    )
+    .join("");
+}
+function moduleTag(kind) {
+  return kind === "base"
+    ? '<span class="moduleTag">底座</span>'
+    : '<span class="moduleTag business">业务</span>';
+}
+function businessPage(m) {
+  return `<article class="card businessPage"><h2>${icon("blocks")}模块说明 ${moduleTag(m.kind)}</h2><p>${esc(m.description || "暂无说明")}</p><div class="empty">此模块尚未配置业务功能</div></article>`;
+}
+function render() {
+  const t = tasks.find((x) => x.id === id),
+    old = $(".messages"),
+    scroll =
+      old && old.scrollHeight - old.scrollTop - old.clientHeight > 30
+        ? old.scrollTop
+        : null,
+    focus = document.activeElement?.matches(".chat textarea"),
+    pos = $("textarea")?.selectionStart;
+  if (!me) return;
+  if (!can(page)) page = me.platforms[0] ?? -1;
+  const current = me.modules.find((m) => m.id === page);
+  $("#page").textContent = current?.name || "工作空间";
+  $("#bell").hidden = !can(2);
+  $("header .me").disabled = !can(3);
+  const searching = document.activeElement?.id === "query",
+    historyScroll = $(".history")?.scrollTop || 0;
+  sidebar();
+  if ($(".history")) $(".history").scrollTop = historyScroll;
+  if (searching) $("#query")?.focus();
+  if (page === -1) {
+    $("nav").replaceChildren();
+    $("main").innerHTML =
+      '<article class="card empty">当前角色尚未获分配平台，请联系管理员。</article>';
+    lucide.createIcons();
+    return;
+  }
+  $("nav").innerHTML = me.modules
+    .map(
+      ({ id: i, name, kind }) =>
+        `<button title="${esc(name)}" data-nav="${i}" class="${page === i ? "active" : ""}">${icon(icons[i] || "blocks")}<span class="navName">${esc(name)}</span>${moduleTag(kind)}</button>`,
+    )
+    .join("");
+  $("#bell").classList.toggle(
+    "unread",
+    tasks.some(
+      (t) => t.logs.at(-1)?.time > Number(localStorage["read-" + me.id] || 0),
+    ),
+  );
+  $("main").innerHTML =
+    (page === 0
+      ? ""
+      : `<div class="heading"><h1>${esc(current.name)}</h1></div>`) +
+    (current.kind === "business"
+      ? businessPage(current)
+      : page === 3
+        ? settingsPage()
+        : page
+          ? '<article class="card records">' +
+            (records() || '<p class="empty">暂无记录</p>') +
+            "</article>"
+          : `<div class="workspace ${t && progressOpen ? "withProgress" : ""}">${chat(t)}${t && progressOpen ? timeline(t) : ""}</div>`);
+  lucide.createIcons();
+  for (const b of document.querySelectorAll("main [data-nav]"))
+    if (!can(+b.dataset.nav)) b.remove();
+  if (!can(6))
+    document
+      .querySelectorAll('main a[href^="/beta/"]')
+      .forEach((a) => a.remove());
+  if (!can(0) && !can(5))
+    document
+      .querySelectorAll("[data-task]")
+      .forEach((b) => (b.disabled = true));
+  if (page === 3) {
+    if (sectionName === "models") loadModels();
+    else loadDirectory();
+  }
+  resizeComposer();
+  if ($(".messages"))
+    $(".messages").scrollTop = scroll ?? $(".messages").scrollHeight;
+  const active = $(".current"),
+    panel = $(".scroll");
+  if (active && panel)
+    panel.scrollTop = Math.max(
+      0,
+      active.getBoundingClientRect().bottom -
+        panel.getBoundingClientRect().bottom +
+        15,
+    );
+  if (focus && $("textarea")) {
+    $("textarea").focus();
+    $("textarea").setSelectionRange(pos, pos);
+  }
+}
+function navigate(n) {
+  if (!can(n)) return;
+  page = n;
+  if (page === 2) localStorage["read-" + me.id] = Date.now();
+  document.body.classList.remove("mobile");
+  render();
+}
+let refreshing = 0;
+async function refresh(force = false) {
+  const request = ++refreshing;
+  const who = await fetch("/api/session");
+  if (!who.ok) throw Error();
+  const session = await who.json();
+  if (request !== refreshing) return;
+  if (!session.username) {
+    location.replace("/login");
+    return;
+  }
+  if (
+    me?.admin &&
+    session.admin &&
+    me.id === session.id &&
+    session.modules.length > me.modules.length
+  ) {
+    me = session;
+    render();
+  }
+  if (me && JSON.stringify(me) !== JSON.stringify(session)) {
+    location.reload();
+    return;
+  }
+  if (!me) {
+    me = session;
+    $("header .me").textContent = Array.from(me.username)
+      .slice(0, 2)
+      .join("")
+      .toUpperCase();
+    $("header .me").title = me.username;
+    render();
+  }
+  if (me.platforms.every((i) => i === 3 || i >= 7)) {
+    $("#health").textContent = "本机服务正常";
+    return;
+  }
+  const r = await fetch("/api/tasks", {
+    headers: { "X-Luna-Account": String(me.id) },
+  });
+  if (r.status === 401) {
+    location.replace("/login");
+    return;
+  }
+  if (!r.ok) throw Error("数据库不可用");
+  const data = await r.json(),
+    v = data.map((t) => t.id + "-" + t.rev + "-" + t.editRev).join();
+  $("#health").textContent = "本机服务正常";
+  $("#health").className = "";
+  if (request !== refreshing) return;
+  if (v !== version || force) {
+    const remaining = new Set(data.map((t) => t.id));
+    for (const t of tasks) if (!remaining.has(t.id)) drafts.delete(t.id);
+    if (id && !remaining.has(id)) {
+      id = 0;
+      draft = drafts.get(0) || "";
+      historyQuery = "";
+      if ($("dialog").open) $("dialog").close();
+    }
+    tasks = data;
+    version = v;
+
+    if (page !== 3) render();
+  }
+}
+async function action(op, who = id) {
+  if (busy) return;
+  busy = true;
+  resizeComposer();
+  try {
+    const r = await fetch("/api/tasks", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Luna-Account": String(me.id),
+      },
+      body: JSON.stringify({
+        id: who,
+        op,
+        msg: draft,
+        rev: tasks.find((t) => t.id === who)?.rev || 0,
+      }),
+    });
+    if (!r.ok) throw Error(await r.text());
+    if (op === "ask") {
+      const next = await r.json();
+      drafts.delete(who);
+      if (id === who) {
+        id = next;
+        draft = "";
+        progressOpen = innerWidth > 1000;
+      }
+    }
+    await refresh(true);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    busy = false;
+    resizeComposer();
+  }
+}
+document.oninput = (e) => {
+  if (e.target.matches(".chat textarea")) {
+    draft = e.target.value;
+    resizeComposer();
+  }
+};
+document.onkeydown = (e) => {
+  if (
+    e.target.matches(".chat textarea") &&
+    e.key === "Enter" &&
+    !e.shiftKey &&
+    !e.isComposing
+  ) {
+    e.preventDefault();
+    e.target.form.requestSubmit();
+  }
+};
+document.onsubmit = (e) => {
+  e.preventDefault();
+  if (draft.trim()) action("ask");
+  else toast("请先输入需求");
+};
+document.onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const d = b.dataset,
+    t = tasks.find((t) => t.id === id);
+  if (b.id === "menu")
+    document.body.classList.toggle(innerWidth <= 900 ? "mobile" : "collapse");
+  if (d.nav != null) navigate(+d.nav);
+  if (d.role != null)
+    modal(
+      "Luna " + roles[d.role],
+      robot(+d.role, 90) +
+        "<p>" +
+        jobs[d.role] +
+        "</p><p>当前承接任务数 · " +
+        tasks.filter(
+          (t) => t.status === "running" && Math.min(t.at, 3) === +d.role,
+        ).length +
+        "</p>",
+    );
+  if (d.task && !can(0)) {
+    if (can(5)) {
+      const item = tasks.find((t) => t.id === +d.task);
+      modal(
+        item.title,
+        "<p>" +
+          esc(item.summary || "尚未汇总") +
+          "</p><hr><p>" +
+          item.steps
+            .map((s, i) => esc(i + 1 + ". " + s + " · Luna " + role(i)))
+            .join("<br>") +
+          "</p><hr>" +
+          item.chat
+            .map(
+              (m) =>
+                "<p>" +
+                (m.user ? "用户" : "总指挥") +
+                " · " +
+                esc(m.text) +
+                "</p>",
+            )
+            .join(""),
+      );
+    }
+    return;
+  }
+  if (d.task) switchThread(+d.task);
+  if (d.action) action(d.action, +(d.id || id));
+  if (b.id === "summary") modal("需求汇总", "<p>" + esc(t.summary) + "</p>");
+  if (d.step != null) {
+    let i = +d.step;
+    modal(
+      t?.steps[i] || "协作流程",
+      robot(Math.min(i, 3)) +
+        "<p>Luna " +
+        role(i) +
+        " · " +
+        jobs[Math.min(i, 3)] +
+        "</p><p>" +
+        esc(
+          i === 1
+            ? t?.summary
+            : i === 0
+              ? t?.chat[0].text
+              : t?.logs.find((x) => x.text === "已完成 · " + t.steps[i])?.text,
+        ) +
+        "</p>",
+    );
+  }
+  if (b.id === "read") {
+    localStorage["read-" + me.id] = Date.now();
+    $("#bell").classList.remove("unread");
+    toast("已全部标为已读");
+  }
+};
+function sync() {
+  refresh()
+    .catch(() => {
+      $("#health").textContent = "连接中断";
+      $("#health").className = "offline";
+    })
+    .finally(() => setTimeout(sync, 1800));
+}
+sync();
+
+$("#logout").onclick = async () => {
+  try {
+    const r = await fetch("/api/logout", { method: "POST" });
+    if (!r.ok) throw Error();
+    localStorage.setItem("luna.auth", String(Date.now()));
+    location.replace("/login");
+  } catch {
+    toast("退出失败，请重试");
+  }
+};
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) location.reload();
+});
+
+window.addEventListener("storage", (e) => {
+  if (e.key === "luna.auth") {
+    document.body.replaceChildren();
+    location.reload();
+  }
+});

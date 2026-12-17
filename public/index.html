@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Luna · 协作工作台</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/icons.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/admin.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <svg width="39" height="39" viewBox="0 0 44 44">
+          <defs>
+            <linearGradient id="moon" x2="1" y2="1">
+              <stop stop-color="#dbd9ff" />
+              <stop offset="1" stop-color="#856bff" />
+            </linearGradient>
+          </defs>
+          <path fill="url(#moon)" d="M24 3A19 19 0 1 0 41 26Q14 37 24 3" />
+          <path
+            fill="#fff"
+            d="M33 2Q34 11 43 12Q34 13 33 22Q32 13 23 12Q32 11 33 2"
+          /></svg
+        >Luna
+      </div>
+      <nav></nav>
+      <div class="sky"><div class="planet"></div></div>
+      <footer>
+        <i data-lucide="monitor"></i>本机工作空间<span>V1.0</span>
+      </footer>
+    </aside>
+    <section>
+      <header>
+        <button id="menu" aria-label="切换导航">
+          <i data-lucide="panel-left"></i></button
+        ><span class="crumb">工作空间</span
+        ><i class="crumb" data-lucide="chevron-right"></i><b id="page"></b>
+        <div class="spacer"></div>
+        <small id="health">正在连接</small
+        ><button data-nav="2" aria-label="消息平台" id="bell">
+          <i data-lucide="bell"></i></button
+        ><button class="me" data-nav="3">我</button
+        ><button aria-label="退出登录" title="退出登录" id="logout">
+          <i data-lucide="log-out"></i>
+        </button>
+      </header>
+      <main></main>
+    </section>
+    <dialog>
+      <div id="detail"></div>
+      <button
+        onclick="this.parentElement.close()"
+        class="close"
+        aria-label="关闭"
+      >
+        <i data-lucide="x"></i>
+      </button>
+    </dialog>
+    <div id="toast" hidden></div>
+  </body>
+</html>

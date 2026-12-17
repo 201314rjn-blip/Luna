@@ -1,0 +1,23 @@
+{
+  "name": "luna",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "cargo test",
+    "start": "powershell -ExecutionPolicy Bypass -File start.ps1",
+    "stop": "powershell -ExecutionPolicy Bypass -File stop.ps1",
+    "smoke": "node smoke.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@embedded-postgres/windows-x64": "^17.12.0-beta.19",
+    "lucide": "^1.93.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0",
+    "prettier": "^3.10.3"
+  }
+}

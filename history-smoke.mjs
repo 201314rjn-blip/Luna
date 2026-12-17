@@ -1,0 +1,128 @@
+import { chromium } from "playwright";
+import { randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+const base = "http://127.0.0.1:3781",
+  browser = await chromium.launch({ channel: "msedge" });
+const a = await browser.newPage(),
+  b = await browser.newPage(),
+  errors = [];
+const suffix = randomUUID().slice(0, 7),
+  user = "private-" + suffix,
+  password = randomUUID();
+for (const p of [a, b]) {
+  p.setDefaultTimeout(7000);
+  p.on("pageerror", (e) => errors.push(e.message));
+}
+async function login(p, username, password) {
+  await p.goto(base + "/login");
+  await p.waitForSelector("#submit:enabled");
+  await p.fill("#user", username);
+  await p.fill("#password", password);
+  if (await p.isVisible("#confirm")) await p.fill("#confirm", password);
+  await p.click("#submit");
+  await p.waitForSelector(".composer");
+}
+const post = (p, path, data) =>
+  p.evaluate(
+    async ({ path, data }) => {
+      const r = await fetch("/api/" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      return r.status;
+    },
+    { path, data },
+  );
+const list = (p) =>
+  p.evaluate(async () => await (await fetch("/api/tasks")).json());
+const send = async (p, msg) => {
+  const response = p.waitForResponse(
+    (r) => r.url().endsWith("/api/tasks") && r.request().method() === "POST",
+  );
+  await p.fill(".composer textarea", msg);
+  await p.press(".composer textarea", "Enter");
+  const res = await response;
+  assert.equal(res.status(), 200);
+  const id = await res.json();
+  await p.waitForSelector('a[href="/beta/' + id + '"]');
+  return id;
+};
+try {
+  await login(a, "test-admin", "IsolatedTest!123");
+  assert.equal(
+    await post(a, "admin", { op: "create", role: 1, username: user, password }),
+    204,
+  );
+  await login(b, user, password);
+  assert.deepEqual(await list(b), []);
+  const x = await send(b, "isolated-history-" + suffix);
+  const edit = async (op) => {
+    await b.click(".threadMore");
+    await b.click('[data-edit="' + op + '"]');
+  };
+  await edit("rename");
+  await b.fill("#threadTitle", "  ");
+  await b.click("#applyThread");
+  await b.waitForSelector("dialog .error:not(:empty)");
+  const renamed = "客户计划 " + suffix;
+  await b.fill("#threadTitle", renamed);
+  await b.press("#threadTitle", "Enter");
+  await b.locator(".thread").filter({ hasText: renamed }).waitFor();
+  await edit("pin");
+  await b.waitForSelector('.dateGroup:text("置顶")');
+  const y = await send(b, "补充功能");
+  const versions = await list(b);
+  assert.equal(versions.length, 2);
+  assert.ok(
+    versions.every(
+      (t) => t.title === renamed && t.pinned && t.conversation === x,
+    ),
+  );
+  assert.equal(await b.locator(".thread").count(), 1);
+  assert.equal(
+    await post(b, "tasks", { op: "publish", id: y, rev: versions[0].rev }),
+    200,
+  );
+  assert.equal((await b.request.get(base + "/live/" + y)).status(), 200);
+  assert.equal((await a.request.get(base + "/live/" + y)).status(), 404);
+  assert.equal((await a.request.get(base + "/beta/" + x)).status(), 404);
+  assert.equal(
+    (await list(a)).some((t) => t.conversation === x),
+    false,
+  );
+  for (const op of ["pin", "unpin", "delete", "rename"])
+    assert.equal(
+      await post(a, "conversations", {
+        op,
+        id: x,
+        revision: versions[0].editRev,
+        ...(op === "rename" ? { title: "cross" } : {}),
+      }),
+      404,
+    );
+  for (const op of ["ask", "retry", "publish", "withdraw"])
+    assert.equal(
+      await post(a, "tasks", { op, id: y, msg: "cross", rev: 1 }),
+      404,
+    );
+  await b.reload();
+  await b.waitForSelector(".thread");
+  assert.equal(await b.innerText(".dateGroup"), "置顶");
+  await b.click(".thread");
+  await edit("unpin");
+  await b.waitForSelector('.dateGroup:text("今天")');
+  await edit("delete");
+  await b.click("#cancel");
+  assert.equal((await list(b)).length, 2);
+  await edit("delete");
+  await b.click("#applyThread");
+  await b.waitForSelector(".noThreads");
+  assert.deepEqual(await list(b), []);
+  assert.equal((await b.request.get(base + "/live/" + y)).status(), 404);
+  assert.equal((await b.request.get(base + "/beta/" + x)).status(), 404);
+  assert.deepEqual(errors, []);
+  console.log("Private history smoke OK");
+} finally {
+  await browser.close();
+}
