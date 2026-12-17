@@ -326,7 +326,7 @@ function openThreadMenu(b, t) {
             '"></label>'
           : "<p>将删除「" +
             esc(t.title) +
-            "」及其所有历史版本。相关任务、消息和日志会从列表移除，预览和发布链接也会失效。</p>"
+            "」及其所有历史版本。相关任务、消息和日志会从列表移除，预览和发布链接失效。若业务模块正在使用其中的正式版，该版本也会下线。</p>"
       }
      <div class="error" role="alert"></div><div class="actions"><button id="cancel">取消</button><button id="applyThread" class="primary ${rename ? "" : "danger"}">${rename ? "保存" : "删除"}</button></div></div>`,
     );
@@ -787,6 +787,29 @@ function versionInfo(t) {
 function releaseRow(t) {
   const v = t.git || {};
   const pass = !!v.commit && v.approved === v.commit && !v.rejected;
+  const target = businessModule(t.module_id);
+  const current = !!v.merged && target?.release_version === v.merged;
+  const checked =
+    pass &&
+    target &&
+    t.gate?.commit === v.commit &&
+    t.gate.module_id === target.id &&
+    t.gate.previous === target.release_version;
+  const reason = !target
+    ? "未关联业务模块或无访问权限"
+    : t.published
+      ? current
+        ? "当前正式版"
+        : "仅个人链接"
+      : !pass
+        ? "等待 BETA 通过"
+        : checked
+          ? "门控通过 · 源码与 Git 已核对"
+          : "待检查源码与 Git 主线";
+  const replacement =
+    !t.published && target?.release_version
+      ? " · 将替换 " + esc(target.release_version.slice(0, 8))
+      : "";
   const state = v.merged
     ? "merged"
     : t.published
@@ -819,21 +842,33 @@ function releaseRow(t) {
     if (pass || t.published)
       controls += '<button class="outline" data-nav="4">前往发布 →</button>';
   } else if (t.published) {
+    if (current)
+      controls += `<button class="outline" data-nav="${target.id}">打开业务模块</button>`;
     controls +=
-      `<a target="_blank" rel="noopener" href="/live/${t.id}">打开发布页</a>` +
+      `<a target="_blank" rel="noopener" href="/live/${t.id}">个人链接</a>` +
       actionButton("withdraw", "撤回发布");
-  } else if (v.merged)
-    controls += actionButton("publish", "重新开放发布页", true);
-  else {
+  } else {
     if (!pass)
       controls +=
         '<button class="outline" data-nav="6">前往 BETA 测试</button>';
-    controls += actionButton("publish", "合并到 main 并发布", true, !pass);
+    if (target && pass)
+      controls += actionButton(
+        "gate",
+        checked ? "重新检查" : "检查门控",
+        !checked,
+      );
+    controls += actionButton(
+      "publish",
+      v.merged ? "重新发布正式版" : "合并并发布正式版",
+      true,
+      !checked,
+    );
   }
   return `<div class="row releaseRow"><div class="releaseMeta">
   <button data-task="${t.id}"><strong>#${t.id}　${esc(t.title)}</strong></button>
   <p>${time(t.chat[0].time, true)} <span class="review ${state}">${label}</span></p>
   ${versionInfo(t) || "<p>历史版本 · 首次登记测试时将创建分支并提交</p>"}
+  ${page === 4 ? `<div class="gateStatus ${current || checked ? "ready" : ""}"><b>${esc(target?.name || "发布门控")}</b><span>${reason}${replacement}</span></div>` : ""}
   </div><div class="releaseActions">${controls}</div></div>`;
 }
 
@@ -893,7 +928,12 @@ function moduleTag(kind) {
     : '<span class="moduleTag business">业务</span>';
 }
 function businessPage(m) {
-  return `<article class="card businessPage"><h2>${icon("blocks")}模块说明 ${moduleTag(m.kind)}</h2><p>${esc(m.description || "暂无说明")}</p><div class="empty">此模块尚未配置业务功能</div></article>`;
+  const url = "/business/" + m.id;
+  const content = m.release_version
+    ? `<div class="officialBar"><strong>正式版 · ${esc(m.release_version.slice(0, 8))}</strong><a href="${url}" target="_blank" rel="noopener">独立打开 ↗</a></div>
+       <iframe title="${esc(m.name)}正式版" sandbox="allow-scripts" src="${url}"></iframe>`
+    : '<div class="empty">此模块暂无正式版</div>';
+  return `<article class="card businessPage"><h2>${icon("blocks")}模块说明 ${moduleTag(m.kind)}</h2><p>${esc(m.description || "暂无说明")}</p>${content}</article>`;
 }
 function render() {
   const t = tasks.find((x) => x.id === id),
@@ -1031,9 +1071,17 @@ async function refresh(force = false) {
     me = session;
     render();
   }
-  if (me && JSON.stringify(me) !== JSON.stringify(session)) {
+  const accountKey = (s) =>
+    JSON.stringify(s, (k, v) => (k === "release_version" ? undefined : v));
+  if (me && accountKey(me) !== accountKey(session)) {
     location.reload();
     return;
+  }
+  if (me && JSON.stringify(me.modules) !== JSON.stringify(session.modules)) {
+    const previous = businessModule(page)?.release_version;
+    me = session;
+    if (page === 4 || previous !== businessModule(page)?.release_version)
+      render();
   }
   if (!me) {
     me = session;
@@ -1077,7 +1125,7 @@ async function refresh(force = false) {
     tasks = data;
     version = v;
 
-    if (page !== 3) render();
+    if (page !== 3 && page < 7) render();
   }
 }
 async function action(op, who = id) {

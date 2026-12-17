@@ -41,6 +41,11 @@ pub async fn change(
     Json(edit): Json<Edit>,
 ) -> Api<StatusCode> {
     me.check(0)?;
+    let _guard = if matches!(edit.op, Operation::Delete) {
+        Some(super::release::DECISIONS.lock().await)
+    } else {
+        None
+    };
     let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
         vec![&edit.id, &me.id, &edit.revision];
     let value;

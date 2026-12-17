@@ -17,7 +17,10 @@ pub async fn business_context(db: &Client, me: &Member, id: i32) -> Api<Value> {
 pub async fn catalog(db: &Client, me: &Member) -> Api<Value> {
     let row = db
         .query_one(
-            "SELECT coalesce(json_agg(m ORDER BY id),'[]') FROM modules m WHERE id=ANY($1)",
+            "SELECT coalesce(json_agg(row_data ORDER BY id),'[]') FROM (
+              SELECT m.*,r.version AS release_version FROM modules m
+              LEFT JOIN active_module_releases r ON r.module_id=m.id
+              WHERE m.id=ANY($1)) row_data",
             &[&me.platforms],
         )
         .await

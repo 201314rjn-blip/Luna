@@ -135,7 +135,7 @@ impl Repo {
         }
         Ok(())
     }
-    fn merge(&self, v: &mut Version, html: &str) -> Result<()> {
+    fn check(&self, v: &Version, html: &str) -> Result<(String, String)> {
         if v.approved.is_empty() || v.approved != v.commit || v.rejected {
             return Err("请先在 BETA 平台测试通过当前提交".into());
         }
@@ -147,11 +147,22 @@ impl Repo {
             let parents = self.oid(&["show", "-s", "--format=%P", &main], "")?;
             if parents == format!("{} {}", v.base, v.commit)
                 && self.head(&format!("{main}^{{tree}}"))? == tree
+                && (v.merged.is_empty() || v.merged == main)
             {
-                v.merged = main;
-                return Ok(());
+                return Ok((main, tree));
             }
             return Err("main 已更新，index.html 可能冲突。已保留功能分支，请基于最新 main 新建需求并重新测试。".into());
+        }
+        if !v.merged.is_empty() {
+            return Err("main 已变更，无法重新发布旧版本".into());
+        }
+        Ok((main, tree))
+    }
+    fn merge(&self, v: &mut Version, html: &str) -> Result<()> {
+        let (main, tree) = self.check(v, html)?;
+        if main != v.base {
+            v.merged = main;
+            return Ok(());
         }
         // With an unchanged first parent the feature tree is the exact merge result.
         let merge = self.oid(
@@ -170,7 +181,65 @@ pub enum Op {
     Commit,
     Pass,
     Fail,
+    Check,
     Publish,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+pub struct Gate {
+    module_id: i32,
+    commit: String,
+    previous: Option<String>,
+}
+
+pub async fn gate(db: &Db, me: &super::access::Member, t: &mut Task, publish: bool) -> Api<()> {
+    let module_id = t
+        .module_id
+        .ok_or_else(|| err("请先在对话中选择业务模块并完成开发"))?;
+    let module = super::modules::business_context(db, me, module_id).await?;
+    let html = t.html.trim().to_ascii_lowercase();
+    if t.at != t.steps.len()
+        || t.steps.len() < 4
+        || !t.error.is_empty()
+        || !html.contains("<html")
+        || !html.ends_with("</html>")
+    {
+        return Err(err("开发步骤或网页源码不完整，无法发布"));
+    }
+    let v = &t.git;
+    if v.branch != format!("feature/task-{}", t.id)
+        || v.commit.is_empty()
+        || v.approved != v.commit
+        || v.rejected
+    {
+        return Err(err("请先在 BETA 平台测试通过当前提交"));
+    }
+    let previous = db
+        .query_opt(
+            "SELECT version FROM active_module_releases WHERE module_id=$1",
+            &[&module_id],
+        )
+        .await
+        .map_err(err)?
+        .map(|row| row.get(0));
+    let candidate = Gate {
+        module_id,
+        commit: v.commit.clone(),
+        previous,
+    };
+    if publish && t.gate.as_ref() != Some(&candidate) {
+        return Err(err("请先检查发布门控，目标版本变化后需重新检查"));
+    }
+    apply(db, me.id, t, if publish { Op::Publish } else { Op::Check }).await?;
+    t.gate = Some(candidate);
+    if publish {
+        t.published = true;
+        t.log(&format!(
+            "正式版已发布至「{}」",
+            module["name"].as_str().unwrap_or_default()
+        ));
+    }
+    Ok(())
 }
 
 pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
@@ -223,6 +292,9 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
                     v.commit.clone()
                 };
             }
+            Op::Check => {
+                repo.check(&v, &html)?;
+            }
             Op::Publish => repo.merge(&mut v, &html)?,
             _ => {}
         }
@@ -242,6 +314,7 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
         Op::Commit => format!("自动提交 {} · {}", t.git.branch, &t.git.commit[..8]),
         Op::Pass => "BETA 测试通过".into(),
         Op::Fail => "BETA 测试未通过，保留功能分支".into(),
+        Op::Check => format!("发布门控通过 · {}", &t.git.commit[..8]),
         Op::Publish => format!("已合并到 main · {}", &t.git.merged[..8]),
     };
     t.log(&event);
@@ -277,6 +350,8 @@ mod tests {
         assert_eq!(repo.head(&a.branch).unwrap(), a.commit);
         a.rejected = false;
         assert!(repo.merge(&mut a, "tampered").is_err());
+        repo.check(&a, page).unwrap();
+        assert_eq!(repo.head("main").unwrap(), a.base);
         repo.merge(&mut a, page).unwrap();
         assert_eq!(repo.git(&["show", "main:index.html"], "").unwrap(), page);
         assert_eq!(repo.head("main^1").unwrap(), a.base);

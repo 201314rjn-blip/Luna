@@ -27,4 +27,21 @@ BEGIN
     UPDATE tasks t SET conversation_id=tree.root FROM tree WHERE t.id=tree.id AND t.conversation_id IS NULL;
  END IF;
 END $$;
+CREATE TABLE IF NOT EXISTS module_releases (
+    module_id integer PRIMARY KEY REFERENCES modules(id) CHECK(module_id >= 7),
+    task_id bigint NOT NULL UNIQUE REFERENCES tasks(id),
+    version text NOT NULL CHECK(version <> ''),
+    released_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE OR REPLACE VIEW active_module_releases AS
+ SELECT r.module_id,r.task_id,r.version,r.released_at
+ FROM module_releases r JOIN tasks t ON t.id=r.task_id
+ JOIN conversations c ON c.id=t.conversation_id
+ WHERE c.deleted_at IS NULL AND t.body->>'status'='done'
+ AND t.body->>'published'='true' AND t.body->>'module_id'=r.module_id::text
+ AND t.body#>>'{git,merged}'=r.version
+ AND t.body#>>'{gate,module_id}'=r.module_id::text
+ AND t.body#>>'{gate,commit}'=t.body#>>'{git,commit}'
+ AND t.body#>>'{git,approved}'=t.body#>>'{git,commit}'
+ AND t.body#>>'{git,rejected}'='false';
 COMMIT;
