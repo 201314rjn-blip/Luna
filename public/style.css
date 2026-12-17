@@ -1911,6 +1911,21 @@ body footer {
   border-radius: 0;
   height: auto;
 }
+/* Keep the landscape behind the conversation, clear of the task panel. */
+.conversation .workspace .chat {
+  --sky: linear-gradient(#e0e4fb, #f1f0ff 46%, #fff2f5 69%, #ced6f7);
+  background: var(--sky), #f4f4ff url(/night.svg) center 78% / cover no-repeat;
+  background-blend-mode: screen, normal;
+}
+.conversation .chat:has(.startChat) {
+  --sky: linear-gradient(
+    #becaf7,
+    #e2d9ff 34%,
+    #fbd5e1 63%,
+    #a5a5e1 88%,
+    #8e9ddb
+  );
+}
 .conversation .workspace .progress {
   border-left: 1px solid var(--line);
 }
@@ -1932,6 +1947,14 @@ body footer {
 }
 .threadHead .crew {
   gap: 0;
+  padding: 4px 9px;
+  color: #414064;
+  background: #ffffffab;
+  border: 1px solid #ffffffcf;
+  border-radius: 30px;
+}
+.threadHead .crew:hover {
+  background: white;
 }
 .crew .avatar + .avatar {
   margin-left: -4px;
@@ -2575,7 +2598,7 @@ dialog #applyThread.danger {
   width: 100%;
   max-width: 760px;
   margin-top: 22px;
-  color: #727a90;
+  color: #47456b;
   font-size: 13px;
   max-height: 25vh;
   overflow: auto;
@@ -2854,6 +2877,7 @@ a:focus-visible {
   position: relative;
   padding: 44px 40px 77px;
   border-radius: 26px 26px 0 0;
+  box-shadow: 0 10px 40px #38317424;
   background:
     linear-gradient(90deg, #161e63 0%, #253385 32%, transparent 66%),
     #161e63 url(/moonlight.jpg) right 60% / 68% auto no-repeat;
@@ -2881,7 +2905,7 @@ a:focus-visible {
 .conversation .startChat .composer {
   margin-top: -31px;
   box-shadow:
-    0 12px 30px #36327412,
+    0 17px 38px #312b7624,
     0 3px 7px #41388008;
   border-color: #e1e1f2;
 }
@@ -2897,7 +2921,8 @@ a:focus-visible {
   opacity: 1;
 }
 .conversation .mine .bubble {
-  background: #f1efff;
+  background: #fff;
+  box-shadow: 0 3px 14px #514e9410;
 }
 @media (max-width: 620px) {
   .conversation .startChat {
