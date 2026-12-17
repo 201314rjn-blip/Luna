@@ -88,8 +88,8 @@ svg {
   flex: 1;
 }
 header,
-#titlebar,
-#appTitle,
+.titlebar,
+.appTitle,
 #dock,
 .clock,
 h2,
@@ -106,7 +106,7 @@ header {
   backdrop-filter: blur(24px);
 }
 header button,
-#titlebar button,
+.titlebar button,
 #dismiss {
   width: 34px;
   height: 34px;
@@ -428,9 +428,18 @@ sup {
   flex: none;
   background: #fff6;
 }
-#window {
+#frames {
   position: fixed;
-  inset: calc(var(--bar) + 12px) 2vw var(--base);
+  inset: var(--bar) 0 max(var(--base), calc(env(safe-area-inset-bottom) + 78px));
+  pointer-events: none;
+  isolation: isolate;
+}
+#frames.peek {
+  visibility: hidden;
+}
+.appWindow {
+  position: absolute;
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   border-radius: 19px;
@@ -440,15 +449,31 @@ sup {
     0 14px 68px #100e3f77,
     0 0 0 1px #fff7;
 }
-#frames,
-#frames iframe {
+.appWindow.active {
+  box-shadow:
+    0 15px 54px #0b0c426b,
+    0 0 0 2px #cdc5ff;
+}
+.appWindow.active .titlebar {
+  background: linear-gradient(100deg, #f6f4ff, #e8e7ff);
+  color: #372e75;
+}
+.appWindow:not(.active) {
+  box-shadow:
+    0 7px 26px #100e3f42,
+    0 0 0 1px #fff9;
+}
+.appWindow iframe {
   width: 100%;
   height: 100%;
   border: 0;
   display: block;
   min-height: 0;
 }
-#titlebar {
+.titlebar {
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
   height: 42px;
   flex: none;
   padding: 0 10px 0 14px;
@@ -457,44 +482,122 @@ sup {
   color: #3c4563;
   background: #fafaff;
 }
-#appTitle {
+.appTitle {
   min-width: 0;
   gap: 9px;
   --size: 25px;
 }
-#appTitle .tile {
+.appTitle .tile {
   box-shadow: none;
 }
-#appTitle sup {
+.appTitle sup {
   display: none;
 }
-#appTitle strong {
+.appTitle strong {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#titlebar button {
+.titlebar button {
   height: 30px;
   flex: none;
 }
-#titlebar button:hover,
+.titlebar button:hover,
 #dismiss:hover,
 #body button:hover,
-#pin[aria-pressed="true"] {
+.pin[aria-pressed="true"] {
   background: #e7e4ff;
   color: #5947d1;
 }
-#titlebar #close:hover {
+.titlebar .close:hover {
   color: white;
   background: #ee4761;
 }
-#titlebar svg {
+.titlebar svg {
   width: 16px;
 }
-.expanded #window {
+.appWindow.maximized.active {
+  position: fixed;
   inset: 0;
+  width: auto !important;
+  height: auto !important;
+  left: 0 !important;
+  top: 0 !important;
   border-radius: 0;
 }
+.maximized.active .titlebar {
+  cursor: default;
+}
+.maximized.active .grip {
+  display: none;
+}
+.grip {
+  position: absolute;
+  touch-action: none;
+  z-index: 1;
+}
+.grip[data-edge="n"],
+.grip[data-edge="s"] {
+  left: 15px;
+  right: 15px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.grip[data-edge="w"],
+.grip[data-edge="e"] {
+  top: 15px;
+  bottom: 15px;
+  width: 6px;
+  cursor: ew-resize;
+}
+.grip[data-edge*="n"] {
+  top: 0;
+}
+.grip[data-edge*="s"] {
+  bottom: 0;
+}
+.grip[data-edge*="e"] {
+  right: 0;
+}
+.grip[data-edge*="w"] {
+  left: 0;
+}
+.grip[data-edge="se"],
+.grip[data-edge="nw"],
+.grip[data-edge="ne"],
+.grip[data-edge="sw"] {
+  width: 20px;
+  height: 20px;
+  cursor: nwse-resize;
+}
+.grip[data-edge="ne"],
+.grip[data-edge="sw"] {
+  cursor: nesw-resize;
+}
+.grip[data-edge="se"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 5px 5px 0;
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 3px,
+    #756ab6 3px 5px
+  );
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+#frames.movingWindow iframe {
+  pointer-events: none;
+}
+#frames.movingWindow {
+  user-select: none;
+}
+@media (pointer: coarse) {
+  .grip[data-edge="se"] {
+    width: 26px;
+    height: 26px;
+  }
+}
+
 .expanded :is(#dock, header) {
   display: none;
 }
@@ -583,10 +686,6 @@ dialog h2 {
   .wall::before {
     left: 36%;
   }
-  #window {
-    inset: var(--bar) 0 var(--base);
-    border-radius: 0;
-  }
 }
 @media (max-height: 730px), (max-width: 800px) {
   :root {
@@ -649,15 +748,12 @@ dialog h2 {
   header {
     gap: 3px;
   }
-  #titlebar {
+  .titlebar {
     padding: 0 6px;
     gap: 0;
   }
   .clock {
     margin: 20px 0 32px;
-  }
-  #window {
-    top: 0;
   }
 }
 @media (max-width: 365px) {

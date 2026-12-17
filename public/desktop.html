@@ -19,6 +19,9 @@
       </button>
       <div id="network" role="status">正在连接</div>
       <div class="spacer"></div>
+      <button id="arrange" title="平铺窗口" aria-label="平铺窗口" hidden>
+        <i data-lucide="columns-2"></i>
+      </button>
       <button id="search" title="搜索应用 (Ctrl K)" aria-label="搜索应用">
         <i data-lucide="search"></i>
       </button>
@@ -45,25 +48,28 @@
         <div id="groups"></div>
       </div>
     </main>
-    <section id="window" hidden aria-label="应用窗口">
-      <div id="titlebar">
-        <div id="appTitle"></div>
-        <div class="spacer"></div>
-        <button id="pin" title="固定到 Dock" aria-label="固定到 Dock">
-          <i data-lucide="pin"></i>
-        </button>
-        <button id="minimize" title="最小化" aria-label="最小化">
-          <i data-lucide="minus"></i>
-        </button>
-        <button id="maximize" title="最大化" aria-label="最大化">
-          <i data-lucide="maximize-2"></i>
-        </button>
-        <button id="close" title="关闭应用" aria-label="关闭应用">
-          <i data-lucide="x"></i>
-        </button>
-      </div>
-      <div id="frames"></div>
-    </section>
+    <div id="frames"></div>
+    <template id="windowTemplate">
+      <section class="appWindow">
+        <div class="titlebar">
+          <div class="appTitle"></div>
+          <div class="spacer"></div>
+          <button class="pin" title="固定到 Dock" aria-label="固定到 Dock">
+            <i data-lucide="pin"></i>
+          </button>
+          <button class="minimize" title="最小化" aria-label="最小化">
+            <i data-lucide="minus"></i>
+          </button>
+          <button class="maximize" title="最大化" aria-label="最大化">
+            <i data-lucide="maximize-2"></i>
+          </button>
+          <button class="close" title="关闭应用" aria-label="关闭应用">
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+        <iframe></iframe>
+      </section>
+    </template>
     <nav id="dock" aria-label="应用 Dock"></nav>
     <dialog id="panel">
       <button id="dismiss" aria-label="关闭"><i data-lucide="x"></i></button>
