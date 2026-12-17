@@ -370,6 +370,7 @@ async function editThread(t, op, title) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "X-Luna-Request": "workspace",
         "X-Luna-Account": String(me.id),
       },
       body: JSON.stringify({
@@ -674,7 +675,10 @@ async function loadModels() {
         try {
           const res = await fetch("/api/models" + (test ? "/test" : ""), {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Luna-Request": "workspace",
+            },
             body: JSON.stringify(body),
           });
           if (!res.ok)
@@ -1031,6 +1035,7 @@ async function action(op, who = id) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "X-Luna-Request": "workspace",
         "X-Luna-Account": String(me.id),
       },
       body: JSON.stringify({
@@ -1182,7 +1187,10 @@ sync();
 
 $("#logout").onclick = async () => {
   try {
-    const r = await fetch("/api/logout", { method: "POST" });
+    const r = await fetch("/api/logout", {
+      method: "POST",
+      headers: { "X-Luna-Request": "workspace" },
+    });
     if (!r.ok) throw Error();
     cache["luna.auth"] = String(Date.now());
     location.replace("/login");

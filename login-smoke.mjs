@@ -4,7 +4,14 @@ import assert from "node:assert/strict";
 const origin = "http://127.0.0.1:3781";
 const browser = await chromium.launch({ channel: "msedge" });
 try {
-  for (const mode of ["icons", "script", "cookie", "origin"]) {
+  for (const mode of [
+    "icons",
+    "script",
+    "cookie",
+    "origin",
+    "missing-origin",
+    "null-origin",
+  ]) {
     const page = await browser.newPage({
       viewport: { width: 390, height: 800 },
     });
@@ -22,6 +29,24 @@ try {
       );
     }
     if (mode === "script") await page.route("**/login.js", (r) => r.abort());
+    if (mode === "missing-origin" || mode === "null-origin") {
+      await page.route("**/api/**", async (route) => {
+        const req = route.request();
+        if (req.method() !== "POST") return route.continue();
+        const headers = await req.allHeaders();
+        assert.equal(headers["x-luna-request"], "workspace");
+        delete headers.origin;
+        delete headers.referer;
+        delete headers["sec-fetch-site"];
+        if (mode === "null-origin") headers.origin = "null";
+        const response = await page.request.post(req.url(), {
+          headers,
+          data: req.postDataBuffer() ?? undefined,
+        });
+        assert.equal(response.status(), 204);
+        await route.fulfill({ response });
+      });
+    }
     await page.goto(origin + "/login");
     if (
       mode === "icons" &&
