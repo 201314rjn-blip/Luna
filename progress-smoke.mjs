@@ -42,6 +42,8 @@ try {
   if (await p.isVisible("#confirm"))
     await p.fill("#confirm", "IsolatedTest!123");
   await p.click("#submit");
+  await p.waitForSelector("#profile");
+  await p.goto(new URL("/workspace", p.url()).href);
   await p.click(".lastPlans button");
   await p.waitForSelector(".step.waiting");
   assert.equal(await p.innerText(".mine .bubble"), "创建**客户资料**页面");

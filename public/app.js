@@ -1,4 +1,9 @@
 let me;
+const launchId = new URLSearchParams(location.search).get("app");
+const desk = window !== parent && launchId !== null ? parent.lunaDesk : null;
+const loginAgain = () => (desk ? parent : window).location.replace("/login");
+if (desk) document.body.classList.add("inApp");
+
 const cache = (() => {
   try {
     const storage = window.localStorage;
@@ -40,7 +45,7 @@ icons[COMPONENTS] = "component";
 icons[WAREHOUSE] = "archive";
 let tasks = [],
   id = 0,
-  page = 0,
+  page = Number(launchId),
   draft = "",
   busy = false,
   version = "",
@@ -1065,6 +1070,7 @@ function activeFeature(m) {
 }
 function renderNavigation() {
   $("nav").innerHTML = me.modules
+    .filter((m) => !desk || m.id === page)
     .map(({ id: i, name, kind, releases }) => {
       const hasMenu = kind === "business" && releases?.length;
       const open = hasMenu && page === i && foldedModule !== i;
@@ -1095,11 +1101,22 @@ function render() {
     focus = document.activeElement?.matches(".chat textarea"),
     pos = $("textarea")?.selectionStart;
   if (!me) return;
-  if (!can(page)) page = me.modules[0]?.id ?? -1;
+  if (!can(page)) {
+    if (desk) {
+      document.body.replaceChildren();
+      desk.desktop();
+      return;
+    }
+    page = me.modules[0]?.id ?? -1;
+  }
+  if (desk) document.body.classList.toggle("noSide", page !== 0 && page < 7);
   const current = me.modules.find((m) => m.id === page);
   const feature = activeFeature(current);
   if (feature) selectedFeatures.set(page, feature.id);
-  $("#page").textContent = feature?.label || current?.name || "工作空间";
+  $("#page").textContent =
+    desk && page === 0
+      ? "历史对话"
+      : feature?.label || current?.name || "工作空间";
   $("header span.crumb").textContent = feature ? current.name : "工作空间";
   $("#openFeature")?.remove();
   if (feature)
@@ -1220,7 +1237,7 @@ async function refresh(force = false) {
   const session = await who.json();
   if (request !== refreshing) return;
   if (!session.username) {
-    location.replace("/login");
+    loginAgain();
     return;
   }
   if (
@@ -1256,6 +1273,7 @@ async function refresh(force = false) {
   }
   if (!me) {
     me = session;
+    if (page === 2 && can(2)) cache["read-" + me.id] = Date.now();
     $("header .me").textContent = Array.from(me.username)
       .slice(0, 2)
       .join("")
@@ -1272,7 +1290,7 @@ async function refresh(force = false) {
     headers: { "X-Luna-Account": String(me.id) },
   });
   if (r.status === 401) {
-    location.replace("/login");
+    loginAgain();
     return;
   }
   if (!r.ok) throw Error("数据库不可用");
@@ -1376,6 +1394,11 @@ document.oninput = (e) => {
   }
 };
 document.onkeydown = (e) => {
+  if (desk && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    desk.search();
+    return;
+  }
   if (
     e.target.matches(".chat textarea") &&
     e.key === "Enter" &&
@@ -1396,6 +1419,14 @@ document.onclick = (e) => {
   if (!b) return;
   const d = b.dataset,
     t = tasks.find((t) => t.id === id);
+  if (desk && d.nav != null && +d.nav !== page && can(+d.nav)) {
+    desk.open(+d.nav, { feature: d.feature, locate: d.locate });
+    return;
+  }
+  if (desk && (d.task || d.upgrade) && can(0) && page !== 0) {
+    desk.open(0, { task: d.task, upgrade: d.upgrade });
+    return;
+  }
   if (b.id === "menu") {
     document.body.classList.toggle(phone.matches ? "mobile" : "collapse");
     updateNavigation();
@@ -1526,8 +1557,47 @@ document.onclick = (e) => {
     toast("已全部标为已读");
   }
 };
+window.activateApp = async function (detail) {
+  if (!desk) return;
+  if (page === 2) cache["read-" + me.id] = Date.now();
+  try {
+    await refresh();
+    if (!detail) return;
+    if (detail.feature) {
+      selectedFeatures.set(page, +detail.feature);
+      foldedModule = null;
+      render();
+    }
+    if (detail.locate)
+      $("#release-" + Number(detail.locate))?.scrollIntoView({
+        block: "center",
+      });
+    if (page === 0 && (detail.task || detail.upgrade)) {
+      const next = Number(detail.task || detail.upgrade);
+      if (!tasks.some((t) => t.id === next)) return toast("任务已不可用");
+      if (detail.upgrade) {
+        upgradeFrom = next;
+        moduleDrafts.delete(next);
+      }
+      switchThread(next);
+    }
+  } catch {
+    toast("应用更新失败，请稍后重试");
+  }
+};
+let appReady = false;
 function sync() {
+  if (desk && appReady && !desk.visible(page)) {
+    setTimeout(sync, 1800);
+    return;
+  }
   refresh()
+    .then(() => {
+      if (desk && me && !appReady) {
+        appReady = true;
+        desk.ready(page, window);
+      }
+    })
     .catch(() => {
       $("#health").textContent = "连接中断";
       $("#health").className = "offline";
@@ -1544,7 +1614,7 @@ $("#logout").onclick = async () => {
     });
     if (!r.ok) throw Error();
     cache["luna.auth"] = String(Date.now());
-    location.replace("/login");
+    loginAgain();
   } catch {
     toast("退出失败，请重试");
   }

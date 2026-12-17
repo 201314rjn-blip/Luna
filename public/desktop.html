@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Luna OS · 桌面</title>
+    <link rel="stylesheet" href="/desktop.css" />
+    <script defer src="/icons.js"></script>
+    <script defer src="/desktop.js"></script>
+  </head>
+  <body>
+    <div class="wall" aria-hidden="true"></div>
+    <header>
+      <button id="home" title="显示桌面">
+        <i data-lucide="moon-star"></i>Luna <span>OS</span>
+      </button>
+      <div id="network" role="status">正在连接</div>
+      <div class="spacer"></div>
+      <button id="search" title="搜索应用 (Ctrl K)" aria-label="搜索应用">
+        <i data-lucide="search"></i>
+      </button>
+      <button id="themes" title="更换壁纸" aria-label="更换壁纸">
+        <i data-lucide="image"></i>
+      </button>
+      <button
+        id="bell"
+        data-open="2"
+        title="消息平台"
+        aria-label="消息平台"
+        hidden
+      >
+        <i data-lucide="bell"></i>
+      </button>
+      <button id="profile" title="我的账号" aria-label="我的账号"></button>
+    </header>
+    <main id="desktop">
+      <div class="shelf">
+        <div class="clock">
+          <time id="clock"></time>
+          <div id="date"></div>
+        </div>
+        <div id="groups"></div>
+      </div>
+    </main>
+    <section id="window" hidden aria-label="应用窗口">
+      <div id="titlebar">
+        <div id="appTitle"></div>
+        <div class="spacer"></div>
+        <button id="pin" title="固定到 Dock" aria-label="固定到 Dock">
+          <i data-lucide="pin"></i>
+        </button>
+        <button id="minimize" title="最小化" aria-label="最小化">
+          <i data-lucide="minus"></i>
+        </button>
+        <button id="maximize" title="最大化" aria-label="最大化">
+          <i data-lucide="maximize-2"></i>
+        </button>
+        <button id="close" title="关闭应用" aria-label="关闭应用">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div id="frames"></div>
+    </section>
+    <nav id="dock" aria-label="应用 Dock"></nav>
+    <dialog id="panel">
+      <button id="dismiss" aria-label="关闭"><i data-lucide="x"></i></button>
+      <h2></h2>
+      <div id="body"></div>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+  </body>
+</html>

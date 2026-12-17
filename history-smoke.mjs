@@ -20,6 +20,8 @@ async function login(p, username, password) {
   await p.fill("#password", password);
   if (await p.isVisible("#confirm")) await p.fill("#confirm", password);
   await p.click("#submit");
+  await p.waitForSelector("#profile");
+  await p.goto(new URL("/workspace", p.url()).href);
   await p.waitForSelector(".composer");
 }
 const post = (p, path, data) =>

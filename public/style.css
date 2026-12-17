@@ -3392,3 +3392,66 @@ body.rail aside :is(.moduleTag, .navName, footer, #threads) {
 }
 .lookupSources a:hover { text-decoration: underline; }
 .lookupSources svg { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
+
+/* In an app window, global controls live on the desktop. */
+body.inApp.noSide {
+  --side: 0px;
+}
+body.inApp.noSide aside,
+body.inApp.noSide header,
+body.inApp header :is(#bell, .me, #logout, #health, .crumb),
+body.inApp .sky,
+body.inApp footer {
+  display: none;
+}
+body.inApp header {
+  height: 44px;
+  padding: 0 14px;
+}
+body.inApp.conversation .workspace {
+  height: 100dvh;
+  min-height: 0;
+}
+body.inApp .brand,
+body.inApp.conversation nav,
+body.inApp.conversation.rail #page {
+  display: none;
+}
+body.inApp nav {
+  padding-top: 14px;
+}
+body.inApp.conversation header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--side);
+  background: #f8f8fd;
+  border-right: 1px solid var(--line);
+  border-bottom: none;
+  padding: 0 10px;
+  gap: 6px;
+  z-index: 5;
+}
+body.inApp.conversation #threads {
+  margin-top: 44px;
+}
+body.inApp.conversation.mobile #threads {
+  margin-top: 0;
+}
+body.inApp.conversation.mobile header {
+  width: min(224px, 85vw);
+}
+body.inApp.conversation #menu {
+  flex: none;
+  margin: 0;
+}
+body.inApp.conversation.rail header {
+  padding: 0 8px;
+}
+
+body.inApp.mobile aside {
+  top: 44px;
+}
+body.inApp .liveFeature iframe {
+  height: calc(100dvh - 44px);
+}
