@@ -29,7 +29,14 @@ try {
     });
     assert.equal(response.status, path.startsWith("/api/") ? 401 : 303);
   }
+  await page.setViewportSize({ width: 717, height: 709 });
+  const art = await page.locator("aside").boundingBox();
+  const form = await page.locator("form").boundingBox();
+  assert.ok(
+    art.x > 0 && art.x + art.width <= form.x && form.y + form.height <= 709,
+  );
   await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok((await page.locator("main").boundingBox()).x > 0);
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth),
     390,
