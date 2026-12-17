@@ -443,6 +443,9 @@ try {
   await talk("isolated-history-chat", "你好，很高兴见到你。");
   const [chat] = await list(b);
   assert.equal(chat.is_task, false);
+  assert.equal(chat.chat.length, 2);
+  assert.equal(chat.chat[1].agent, 4);
+  assert.equal(await b.locator(".messages .speaker").innerText(), "Luna 管家");
   assert.deepEqual(chat.logs, []);
   assert.deepEqual(chat.steps, []);
   assert.equal(
@@ -463,7 +466,7 @@ try {
   await b.click('nav [data-nav="5"]');
   await b.click('main [data-task="' + chat.id + '"]');
   assert.equal(await send(b, "展示库存数量"), chat.id);
-  await talk("谢谢", "你好，很高兴见到你。");
+  await talk("谢谢", "不客气！");
   await b.waitForFunction(
     () =>
       document.querySelectorAll(".messages .message").length > 2 &&

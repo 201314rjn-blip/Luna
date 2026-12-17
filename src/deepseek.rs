@@ -23,7 +23,7 @@ fn payload(t: &Task, model: &str) -> Value {
         "thinking":{"type":"disabled"},
         "max_tokens":limit
     });
-    if t.at == 0 {
+    if t.model_role() == 0 {
         body["response_format"] = json!({"type":"json_object"})
     }
     body
@@ -80,10 +80,11 @@ pub async fn model(db: &tokio_postgres::Client, t: &Task) -> Result<String, Stri
             .as_str()
             .is_some_and(|s| s.starts_with("isolated-history-"))
     }) {
-        return Ok(match t.at {
+        return Ok(match t.model_role() {
+            4 => if t.chat.last().unwrap()["text"]=="谢谢" {"不客气！".into()}else{"你好，很高兴见到你。".into()},
             0 => match t.chat.last().and_then(|m| m["text"].as_str()) {
                 Some("isolated-history-chat" | "谢谢") => {
-                    json!({"intent":"chat","title":"日常交流","reply":"你好，很高兴见到你。"})
+                    json!({"intent":"chat","title":"日常交流"})
                         .to_string()
                 }
                 Some("要做业务页面") => {
@@ -102,7 +103,7 @@ pub async fn model(db: &tokio_postgres::Client, t: &Task) -> Result<String, Stri
             ),
         });
     }
-    let (model, key, _) = super::config::resolve(db, t.at.min(3) as i32).await?;
+    let (model, key, _) = super::config::resolve(db, t.model_role() as i32).await?;
     request(&key, &payload(t, &model), step_timeout(t).as_secs() - 10).await
 }
 pub async fn request(key: &str, body: &Value, timeout: u64) -> Result<String, String> {
@@ -156,7 +157,20 @@ pub async fn request(key: &str, body: &Value, timeout: u64) -> Result<String, St
 mod tests {
     use super::*;
     #[test]
-    fn four_roles() {
+    fn butler_uses_plain_text_without_developer_source() {
+        let t = Task {
+            butler_pending: true,
+            html: "private-source".into(),
+            ..Default::default()
+        };
+        let body = payload(&t, "deepseek-flash");
+        assert_eq!(t.model_role(), 4);
+        assert!(body.get("response_format").is_none());
+        assert!(body.to_string().contains("Luna 管家"));
+        assert!(!body.to_string().contains("private-source"));
+    }
+    #[test]
+    fn four_workflow_roles() {
         let mut t = Task {
             steps: vec!["测试".into(); 4],
             ..Default::default()
