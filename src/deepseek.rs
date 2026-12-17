@@ -81,7 +81,19 @@ pub async fn model(db: &tokio_postgres::Client, t: &Task) -> Result<String, Stri
             .is_some_and(|s| s.starts_with("isolated-history-"))
     }) {
         return Ok(match t.at {
-            0 => json!({"ready":true,"title":t.chat[0]["text"],"reply":"收到"}).to_string(),
+            0 => match t.chat.last().and_then(|m| m["text"].as_str()) {
+                Some("isolated-history-chat" | "谢谢") => {
+                    json!({"intent":"chat","title":"日常交流","reply":"你好，很高兴见到你。"})
+                        .to_string()
+                }
+                Some("要做业务页面") => {
+                    json!({"intent":"clarify","title":"业务页面","reply":"页面需要展示什么？"})
+                        .to_string()
+                }
+                _ => {
+                    json!({"intent":"develop","title":t.chat.last().unwrap()["text"],"reply":"收到"}).to_string()
+                }
+            },
             1 => "测试需求".into(),
             2 => json!(["完成测试"]).to_string(),
             _ => format!(
