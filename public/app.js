@@ -560,8 +560,7 @@ function activeSpeaker(t) {
 function chat(t) {
   const header = threadHeader(t);
   if (!t)
-    return `<article class="card chat">${header}<div class="startChat"><div class="welcome"><h3>你好，我是 Luna</h3><p>今天想和团队一起做点什么？</p></div>${composer()}
-<div class="starters"><button data-insert="管理后台">${icon("panels-top-left")}管理后台</button><button data-insert="数据看板">${icon("chart-no-axes-combined")}数据看板</button><button data-insert="产品主页">${icon("layout-template")}产品主页</button></div>${ongoing()}</div></article>`;
+    return `<article class="card chat">${header}<div class="startChat"><div class="welcome"><h3>你好，我是 Luna</h3><p>今天想和团队一起做点什么？</p></div>${composer()}${ongoing()}</div></article>`;
   const messages = t.chat
     .map(
       (
@@ -598,21 +597,12 @@ document.addEventListener("click", async (e) => {
 
   if (button.dataset.insert) {
     const field = $(".composer textarea");
-    const template = {
-      管理后台:
-        "帮我做一个客户管理后台，支持搜索客户、编辑资料和记录跟进情况。",
-      数据看板:
-        "帮我做一个销售数据看板，展示本月销售额、订单趋势和产品排名，支持按日期筛选。",
-      产品主页:
-        "帮我设计一个产品主页，包含产品介绍、核心功能、使用示例和常见问题。",
+    const text = {
       需求模板: "目标：\n使用场景：\n主要功能：",
       验收清单: "验收清单：\n- \n- ",
       页面修改: "修改位置：\n期望效果：\n需要保留的内容：",
       问题反馈: "遇到的问题：\n复现步骤：\n预期行为：",
     }[button.dataset.insert];
-    const text =
-      (button.closest(".starters") && field.selectionStart ? "\n" : "") +
-      template;
     if (
       field.value.length +
         text.length -
