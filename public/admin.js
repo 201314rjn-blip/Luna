@@ -138,7 +138,10 @@ async function mutate(body, box, button) {
   try {
     const r = await fetch(body.kind ? "/api/modules" : "/api/admin", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Luna-Request": "workspace",
+      },
       body: JSON.stringify(body),
     });
     if (!r.ok)

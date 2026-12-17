@@ -64,7 +64,10 @@ $("form").onsubmit = async (e) => {
   try {
     const r = await session({
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Luna-Request": "workspace",
+      },
       body: JSON.stringify({
         username,
         password,
