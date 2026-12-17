@@ -9,76 +9,80 @@
     <script defer src="/login.js"></script>
   </head>
   <body>
-    <aside>
-      <div class="brand">
-        <svg viewBox="0 0 44 44" fill="white">
-          <path d="M24 3A19 19 0 1 0 41 26Q14 37 24 3" />
-          <path d="M33 2Q34 11 43 12Q34 13 33 22Q32 13 23 12Q32 11 33 2" /></svg
-        >Luna
-      </div>
-      <div class="intro">
-        <div class="eyebrow">LUNA WORKSPACE</div>
-        <h1>多智能体协作平台</h1>
-        <p>与 Luna 一起，从需求走向交付。</p>
-      </div>
-      <div class="caption"><i data-lucide="monitor"></i>本机工作空间</div>
-    </aside>
-    <main>
-      <form method="post" action="/api/session" autocomplete="on">
-        <h2>欢迎回来</h2>
-        <p id="hint">登录你的 Luna 工作空间</p>
-        <label for="user">用户名</label>
-        <div class="field">
-          <i data-lucide="user-round"></i
-          ><input
-            id="user"
-            name="username"
-            required
-            maxlength="40"
-            autocomplete="username"
-            placeholder="请输入用户名"
-            autofocus
-          />
+    <div class="loginShell">
+      <aside>
+        <div class="brand">
+          <svg viewBox="0 0 44 44" fill="white">
+            <path d="M24 3A19 19 0 1 0 41 26Q14 37 24 3" />
+            <path
+              d="M33 2Q34 11 43 12Q34 13 33 22Q32 13 23 12Q32 11 33 2"
+            /></svg
+          >Luna
         </div>
-        <label for="password">密码</label>
-        <div class="field">
-          <i data-lucide="lock-keyhole"></i
-          ><input
-            id="password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            required
-            maxlength="128"
-            placeholder="请输入密码"
-          /><button class="eye" aria-label="显示密码" type="button">
-            <i data-lucide="eye"></i>
-          </button>
+        <div class="intro">
+          <h1>多智能体协作平台</h1>
+          <p>和 Luna 团队一起，把想法做成网页。</p>
         </div>
-        <div id="repeat" hidden>
-          <label for="confirm">确认密码</label>
+        <div class="caption"><i data-lucide="monitor"></i>本机工作空间</div>
+      </aside>
+      <main>
+        <form method="post" action="/api/session" autocomplete="on">
+          <h2>欢迎回来</h2>
+          <p id="hint">登录 Luna，继续你的工作</p>
+          <label for="user">用户名</label>
+          <div class="field">
+            <i data-lucide="user-round"></i
+            ><input
+              id="user"
+              name="username"
+              required
+              maxlength="40"
+              autocomplete="username"
+              placeholder="请输入用户名"
+              autofocus
+            />
+          </div>
+          <label for="password">密码</label>
           <div class="field">
             <i data-lucide="lock-keyhole"></i
             ><input
-              id="confirm"
+              id="password"
+              name="password"
               type="password"
-              autocomplete="new-password"
+              autocomplete="current-password"
+              required
               maxlength="128"
-              placeholder="请再次输入密码"
+              placeholder="请输入密码"
             /><button class="eye" aria-label="显示密码" type="button">
               <i data-lucide="eye"></i>
             </button>
           </div>
-        </div>
-        <label class="remember"
-          ><input id="remember" type="checkbox" />7 天内保持登录</label
-        >
-        <div role="alert" id="error"></div>
-        <button id="submit" disabled>
-          <span>登录</span><i data-lucide="arrow-right"></i>
-        </button>
-      </form>
-      <footer><i data-lucide="shield-check"></i>账号数据保存在本机</footer>
-    </main>
+          <div id="repeat" hidden>
+            <label for="confirm">确认密码</label>
+            <div class="field">
+              <i data-lucide="lock-keyhole"></i
+              ><input
+                id="confirm"
+                type="password"
+                autocomplete="new-password"
+                maxlength="128"
+                placeholder="请再次输入密码"
+              /><button class="eye" aria-label="显示密码" type="button">
+                <i data-lucide="eye"></i>
+              </button>
+            </div>
+          </div>
+          <label class="remember"
+            ><input id="remember" type="checkbox" />7 天内保持登录</label
+          >
+          <div role="alert" id="error"></div>
+          <button type="button" id="reload" hidden>重新连接</button>
+          <button id="submit" disabled>
+            <span>登录</span><i data-lucide="arrow-right"></i>
+          </button>
+        </form>
+        <footer><i data-lucide="shield-check"></i>账号数据保存在本机</footer>
+      </main>
+    </div>
   </body>
 </html>

@@ -79,6 +79,10 @@ try {
     await page.click("#threads .fresh");
     assert.equal(await page.locator(".step").count(), 0);
     assert.ok(await page.isDisabled(".send"));
+    await page.click('[data-insert="数据看板"]');
+    assert.match(await page.inputValue(".composer textarea"), /销售数据看板/);
+    assert.ok(await page.isEnabled(".send"));
+    await page.fill(".composer textarea", "");
     await page.click(".add");
     await page.click('[data-insert="问题反馈"]');
     assert.match(await page.inputValue(".composer textarea"), /复现步骤/);
