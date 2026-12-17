@@ -453,6 +453,29 @@ function resizeComposer() {
   field.style.height = field.scrollHeight + "px";
   $(".composer .send").disabled = busy || !field.value.trim();
 }
+function speaker(agent) {
+  return (
+    robot(agent, 34) +
+    '<strong class="speaker">Luna ' +
+    roles[agent] +
+    "</strong>"
+  );
+}
+function activeSpeaker(t) {
+  if (!["running", "failed"].includes(t.status)) return "";
+  const agent = Math.min(t.at, 3);
+  const work = [
+    "我正在确认你的需求…",
+    "我正在整理对话中的需求和验收条件…",
+    "我正在安排开发顺序，拆分具体步骤…",
+    progressOf(t).headline + "。我正在处理「" + t.steps[t.at] + "」。",
+  ];
+  const line =
+    t.status === "failed"
+      ? "「" + t.steps[t.at] + "」未完成，请查看下方错误信息。"
+      : work[agent];
+  return `<div class="message liveAgent" role="status" aria-label="Luna ${roles[agent]}">${speaker(agent)}<div class="bubble">${esc(line)}</div></div>`;
+}
 function chat(t) {
   const header = threadHeader(t);
   if (!t)
@@ -462,8 +485,8 @@ function chat(t) {
       (
         m,
         i,
-      ) => `<div class="message ${m.user ? "mine" : ""}" aria-label="${m.user ? "我" : "Luna 总指挥"}">
- ${m.user ? "" : robot(0, 34)}<div class="bubble">${esc(m.text)}</div>
+      ) => `<div class="message ${m.user ? "mine" : ""}" aria-label="${m.user ? "我" : "Luna " + roles[m.agent ?? 0]}">
+ ${m.user ? "" : speaker(m.agent ?? 0)}<div class="bubble">${esc(m.text)}</div>
  <div class="options"><button type="button" data-copy="${i}" aria-label="复制消息" title="复制消息">${icon("copy")}</button><time>${time(m.time)}</time></div>
  </div>`,
     )
@@ -476,7 +499,7 @@ function chat(t) {
   else if (t.status === "running") bottom = "";
   else bottom = composer(t);
   const inline = matchMedia("(max-width:1000px)").matches;
-  return `<article class="card chat">${header}<div class="messages" role="log">${messages}
+  return `<article class="card chat">${header}<div class="messages" role="log">${messages}${activeSpeaker(t)}
  ${t.error ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试当前步骤</button>' : ""}${inline && progressOpen ? timeline(t) : ""}</div>${progressOpen ? "" : progressBrief(t)}${bottom}</article>`;
 }
 document.addEventListener("click", async (e) => {
@@ -777,9 +800,10 @@ function render() {
   const inlinePlan = $(".messages .progress");
   if (inlinePlan) {
     const messages = $(".messages");
+    const live = $(".messages .liveAgent");
     const anchor =
-      $(".messages .error") ||
-      (t.status === "waiting" && $(".messages .message:last-of-type")) ||
+      (live && t.chat.at(-1)?.agent === 0 && live.previousElementSibling) ||
+      $(".messages .message:last-of-type") ||
       inlinePlan;
     messages.scrollTop +=
       anchor.getBoundingClientRect().top -

@@ -37,13 +37,17 @@ try {
   await p.click("#submit");
   await p.click(".lastPlans button");
   await p.waitForSelector(".step.waiting");
+  assert.equal(await p.locator(".liveAgent").count(), 0);
   assert.equal(await p.locator(".step").count(), 3);
   assert.deepEqual(
     (await p.locator(".step .owner").allTextContents()).map((s) => s.trim()),
     ["Luna 总指挥", "Luna 副指挥", "Luna 指挥官"],
   );
+  update(1);
+  await p.waitForSelector('.liveAgent[aria-label="Luna 副指挥"]');
   update(2);
   await p.waitForSelector('[data-step="2"].current');
+  assert.equal(await p.innerText(".liveAgent .speaker"), "Luna 指挥官");
   assert.ok(await p.isVisible(".notPlanned"));
   task.steps.push("客户列表", "跟进记录", "筛选", "验证");
   update(3);
@@ -52,6 +56,8 @@ try {
   assert.equal(await percent(), "0");
   update(4);
   await p.waitForSelector('[data-step="4"][aria-current=step]');
+  assert.equal(await p.innerText(".liveAgent .speaker"), "Luna 技术官");
+  assert.match(await p.innerText(".liveAgent .bubble"), /跟进记录/);
   assert.match(await p.textContent(".stageTitle"), /开发第 2 步，共 4 步/);
   assert.equal(await p.textContent(".stageNow"), "跟进记录");
   assert.equal((await p.textContent(".current .owner")).trim(), "Luna 技术官");
@@ -65,11 +71,13 @@ try {
   await p.waitForSelector(".messages .progress");
   update(4, "failed", "测试中断");
   await p.waitForSelector(".current.failed");
+  assert.match(await p.innerText(".liveAgent .bubble"), /未完成/);
   assert.equal(await percent(), "25");
   await p.click('[data-action="retry"]');
   await p.waitForSelector(".current.running");
   update(7, "done");
   await p.waitForSelector(".stageBox.state-done");
+  assert.equal(await p.locator(".liveAgent").count(), 0);
   assert.equal(await percent(), "100");
   assert.equal(await p.locator(".step.current").count(), 0);
   assert.equal(await p.locator(".step.past").count(), 7);
