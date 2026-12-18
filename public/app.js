@@ -718,7 +718,8 @@ async function loadModels() {
         const i = r.role;
         return `<div class="card model" data-index="${i}">
  <div class="modelhead">${avatar(i, 50)}<div><strong>Luna ${roles[i]}</strong><p>${jobs[i]}</p></div><span class="spacer"></span><span class="source"></span></div>
- <div class="fields"><label>DeepSeek 模型<select>${data.models.map((m) => `<option ${m === r.model ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+ <div class="fields"><label>使用模型<select>${i === 5 && data.reviewerModel ? `<option value="${esc(data.reviewerModel)}" ${r.model === data.reviewerModel ? "selected" : ""}>Codex（本机 CLI）</option>` : ""}${data.models.map((m) => `<option ${m === r.model ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+ ${i === 5 ? '<p class="codexInfo" hidden>使用本机 Codex 登录账号。评审内容会发送至 OpenAI，消耗账号额度。</p>' : ""}
  <label>API 密钥<input type="password" autocomplete="new-password" maxlength="512" spellcheck="false" aria-label="Luna ${roles[i]} API 密钥"></label></div>
  <div class="actions"><button class="reset">恢复默认密钥</button><span class="spacer"></span><button class="outline test">${icon("plug-zap")}测试连接</button><button class="primary save">保存</button></div>
  <div class="result" role="status"></div>
@@ -736,22 +737,31 @@ async function loadModels() {
         source = find(".source");
       let reset = false;
       function update() {
+        const local = select.value === data.reviewerModel;
+        if (local) {
+          input.value = "";
+          reset = false;
+        }
+        input.closest("label").hidden = local;
+        if (find(".codexInfo")) find(".codexInfo").hidden = !local;
         const entered = !!input.value.trim();
-        source.textContent = entered
-          ? "新密钥待保存"
-          : reset
-            ? "待恢复"
-            : r.custom
-              ? "独立密钥"
-              : data.hasDefault
-                ? "默认密钥"
-                : "未配置";
+        source.textContent = local
+          ? "本机登录"
+          : entered
+            ? "新密钥待保存"
+            : reset
+              ? "待恢复"
+              : r.custom
+                ? "独立密钥"
+                : data.hasDefault
+                  ? "默认密钥"
+                  : "未配置";
         input.placeholder = reset
           ? "将使用默认密钥"
           : r.custom || data.hasDefault
             ? "留空保留现有密钥"
             : "请输入 API 密钥";
-        resetBtn.hidden = !r.custom || !data.hasDefault || entered;
+        resetBtn.hidden = local || !r.custom || !data.hasDefault || entered;
         resetBtn.textContent = reset ? "取消恢复" : "恢复默认密钥";
         result.className = "result";
         result.textContent =
@@ -826,7 +836,7 @@ async function loadModels() {
   }
 }
 function settings() {
-  return `<div class="configTitle"><h2>${icon("sliders-horizontal")}模型配置</h2><p>每个角色单独保存。聊天和咨询由总指挥判断，再交给管家回复。测试连接使用当前填写的配置，会消耗少量 API 额度。</p></div><div id="models">正在加载模型配置…</div><article class="card records">${records()}</article>`;
+  return `<div class="configTitle"><h2>${icon("sliders-horizontal")}模型配置</h2><p>每个角色单独保存。测试连接使用当前选择的模型，会消耗少量额度。</p></div><div id="models">正在加载模型配置…</div><article class="card records">${records()}</article>`;
 }
 function versionInfo(t) {
   const v = t.git;

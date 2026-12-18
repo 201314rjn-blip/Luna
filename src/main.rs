@@ -16,6 +16,7 @@ mod access;
 use access::Member;
 use axum::Extension;
 mod auth;
+mod codex;
 mod components;
 mod config;
 mod conversations;

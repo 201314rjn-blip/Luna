@@ -90,6 +90,14 @@ try {
     assert.equal(await page.locator(".model input[type=password]").count(), 6);
     assert.equal(await page.locator(".model .test").count(), 6);
     assert.match(await page.innerText('.model[data-index="5"]'), /副总指挥/);
+    const deputy = page.locator('.model[data-index="5"]');
+    assert.equal(await deputy.locator("select").inputValue(), "codex-local");
+    assert.ok(await deputy.locator("input").isHidden());
+    assert.ok(await deputy.locator(".codexInfo").isVisible());
+    assert.equal(await page.locator('option[value="codex-local"]').count(), 1);
+    await deputy.locator("select").selectOption("deepseek-flash");
+    assert.ok(await deputy.locator("input").isVisible());
+    await deputy.locator("select").selectOption("codex-local");
     for (const input of await page.locator(".model input").all())
       assert.equal(await input.inputValue(), "");
     await page.locator(".model input").first().fill("test-only");

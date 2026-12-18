@@ -118,6 +118,9 @@ pub async fn model(
         });
     }
     let (model, key, _) = super::config::resolve(db, t.model_role() as i32).await?;
+    if model == super::codex::MODEL {
+        return super::codex::review(t).await;
+    }
     let mut body = payload(t, &model);
     if let Some(found) = evidence {
         body["messages"][0]["content"] = json!(
