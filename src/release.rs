@@ -1,8 +1,9 @@
 use super::{Api, Db, Task, err};
 use serde::{Deserialize, Serialize};
 use std::{
+    fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use tokio::sync::Mutex;
@@ -25,6 +26,9 @@ pub struct Version {
 struct Repo(PathBuf);
 impl Repo {
     fn git(&self, args: &[&str], input: &str) -> Result<String> {
+        self.run(None, args, input)
+    }
+    fn run(&self, work: Option<&Path>, args: &[&str], input: &str) -> Result<String> {
         let mut command = Command::new("git");
         // Never discover the outer Luna checkout if a business repo is missing.
         command
@@ -33,11 +37,13 @@ impl Repo {
             .env_remove("GIT_INDEX_FILE")
             .env_remove("GIT_OBJECT_DIRECTORY")
             .env_remove("GIT_COMMON_DIR");
-        if args[0] != "init" {
+        if work.is_some() {
+            command.args(["--git-dir=.git", "--work-tree=."]);
+        } else if args[0] != "init" {
             command.arg("--git-dir=.");
         }
         command
-            .current_dir(&self.0)
+            .current_dir(work.unwrap_or(&self.0))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "NUL")
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -48,6 +54,8 @@ impl Repo {
                 "user.email=luna@localhost",
                 "-c",
                 "core.hooksPath=NUL",
+                "-c",
+                "core.autocrlf=false",
             ])
             .args(args)
             .stdin(Stdio::piped())
@@ -101,29 +109,120 @@ impl Repo {
         } else if existing != base {
             return Err("同名功能分支已存在，已保留原分支".into());
         }
-        Ok(Version {
+        let v = Version {
             branch,
             base,
             ..Default::default()
-        })
+        };
+        Ok(v)
+    }
+    fn workspace(&self, v: &Version) -> Result<PathBuf> {
+        let id = v
+            .branch
+            .strip_prefix("feature/task-")
+            .and_then(|s| s.parse::<i64>().ok())
+            .ok_or("任务分支无效")?;
+        let relative = format!("checkouts/task-{id}");
+        let dir = self.0.join(&relative);
+        if !dir.exists() {
+            self.git(&["worktree", "add", "--quiet", &relative, &v.branch], "")?;
+        }
+        let git = |args: &[&str]| self.run(Some(&dir), args, "");
+        let common = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        if dir.is_symlink()
+            || dir.join("index.html").is_symlink()
+            || fs::canonicalize(common.trim()).map_err(|_| "工作区仓库不可用")?
+                != self.0.canonicalize().map_err(|_| "业务仓库不可用")?
+            || git(&["symbolic-ref", "HEAD"])?.trim() != format!("refs/heads/{}", v.branch)
+            || git(&["rev-parse", "HEAD"])?.trim() != v.base
+        {
+            return Err("工作区与任务分支或开发基线不一致，已停止写入".into());
+        }
+        Ok(dir)
+    }
+    // The task row checkpoints each generated step. Stage it in the linked
+    // worktree before the next step, without creating intermediate commits.
+    fn stage(&self, dir: &Path, html: &str) -> Result<()> {
+        let path = dir.join("index.html");
+        if fs::read(&path).ok().as_deref() != Some(html.as_bytes()) {
+            self.run(Some(dir), &["diff", "--quiet", "--", "index.html"], "")
+                .map_err(|_| "工作区存在未暂存的修改，已保留现场")?;
+            fs::write(path, html).map_err(|_| "无法写入任务工作区")?;
+        }
+        self.run(Some(dir), &["add", "--", "index.html"], "")?;
+        Ok(())
+    }
+    fn source(&self, v: &Version, draft: Option<&str>) -> Result<String> {
+        let dir = self.workspace(v)?;
+        if let Some(html) = draft {
+            self.stage(&dir, html)?;
+        }
+        let path = dir.join("index.html");
+        if !path.exists()
+            && self
+                .git(&["ls-tree", &v.base, "index.html"], "")?
+                .is_empty()
+        {
+            return Ok(String::new());
+        }
+        let source = fs::read_to_string(path).map_err(|_| "无法读取任务工作区源码")?;
+        if let Some(html) = draft {
+            if source != html {
+                return Err("工作区源码与任务进度不一致".into());
+            }
+        } else if self.git(&["show", &format!("{}:index.html", v.base)], "")? != source {
+            return Err("工作区源码与开发基线不一致".into());
+        }
+        Ok(source)
     }
     fn commit(&self, v: &mut Version, html: &str, message: &str) -> Result<()> {
         let name = format!("refs/heads/{}", v.branch);
         let head = self.head(&name)?;
-        let blob = self.oid(&["hash-object", "-w", "--stdin"], html)?;
-        let tree = self.oid(&["mktree"], &format!("100644 blob {blob}\tindex.html\n"))?;
+        let blob = self.oid(&["hash-object", "--stdin"], html)?;
         if head == v.base {
-            let commit = self.oid(&["commit-tree", &tree, "-p", &v.base], message)?;
+            let dir = self.workspace(v)?;
+            self.stage(&dir, html)?;
+            let git = |args: &[&str]| self.run(Some(&dir), args, "");
+            git(&[
+                "diff-index",
+                "--cached",
+                "--quiet",
+                &v.base,
+                "--",
+                ".",
+                ":(exclude)index.html",
+            ])?;
+            let tree = git(&["write-tree"])?;
+            let tree = tree.trim();
+            if self.head(&format!("{tree}:index.html"))? != blob {
+                return Err("工作区源码与开发结果不一致".into());
+            }
+            let commit = self.oid(&["commit-tree", tree, "-p", &v.base], message)?;
             self.git(&["update-ref", &name, &commit, &v.base], "")?;
             v.commit = commit;
         } else if self.head(&format!("{head}^"))? == v.base
-            && self.head(&format!("{head}^{{tree}}"))? == tree
+            && self.head(&format!("{head}:index.html"))? == blob
         {
+            self.git(
+                &[
+                    "diff",
+                    "--quiet",
+                    &v.base,
+                    &head,
+                    "--",
+                    ":(exclude)index.html",
+                ],
+                "",
+            )?;
             v.commit = head;
         } else {
             return Err("功能分支已有其他提交，未覆盖原分支".into());
         }
         Ok(())
+    }
+    fn build_source(&self, v: &Version, html: &str) -> Result<String> {
+        self.verify(v, html)?;
+        self.git(&["show", &format!("{}:index.html", v.commit)], "")
     }
     fn verify(&self, v: &Version, html: &str) -> Result<()> {
         if v.commit.is_empty()
@@ -337,6 +436,8 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
     let repo =
         Repo(PathBuf::from(root).join(format!("user-{owner}/conversation-{conversation}.git")));
     let mut v = t.git.clone();
+    let first = v.branch.is_empty();
+    let resume = t.at > 3 || t.feature.is_some();
     let html = t.html.clone();
     let message = format!(
         "任务 #{id} · {}",
@@ -347,23 +448,16 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
         let mut source = None;
         if v.branch.is_empty() {
             v = repo.start(id)?;
-            if matches!(op, Op::Start) {
-                source = Some(
-                    if repo
-                        .git(&["ls-tree", &v.base, "index.html"], "")?
-                        .is_empty()
-                    {
-                        String::new()
-                    } else {
-                        repo.git(&["show", &format!("{}:index.html", v.base)], "")?
-                    },
-                );
-            }
+        }
+        if v.branch != format!("feature/task-{id}") {
+            return Err("任务与功能分支不一致".into());
         }
         if !matches!(op, Op::Start) && v.commit.is_empty() {
             repo.commit(&mut v, &html, &message)?;
         }
         match op {
+            Op::Start => source = Some(repo.source(&v, resume.then_some(html.as_str()))?),
+            Op::Commit => source = Some(repo.build_source(&v, &html)?),
             Op::Pass | Op::Fail => {
                 repo.verify(&v, &html)?;
                 v.rejected = matches!(op, Op::Fail);
@@ -374,25 +468,22 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
                 };
             }
             Op::Publish => repo.merge(&mut v, &html)?,
-            _ => {}
         }
         Ok((v, source))
     })
     .await
     .map_err(err)?
     .map_err(err)?;
-    if let Some(html) = source
-        && t.feature.is_none()
-        && t.at == 3
-    {
+    if let Some(html) = source {
         t.html = html;
     }
     t.git = version;
     let event = match op {
-        Op::Start => format!("从 main 创建 {}", t.git.branch),
+        Op::Start if !first => return Ok(()),
+        Op::Start => format!("从 main 创建独立工作区 task-{id} · {}", t.git.branch),
         Op::Commit => format!("自动提交 {} · {}", t.git.branch, &t.git.commit[..8]),
         Op::Pass => "BETA 测试通过".into(),
-        Op::Fail => "BETA 测试未通过，保留功能分支".into(),
+        Op::Fail => "BETA 测试未通过，保留功能分支和工作区".into(),
         Op::Publish => {
             t.log(&format!("发布门控通过 · {}", &t.git.commit[..8]));
             format!("已合并到 main · {}", &t.git.merged[..8])
@@ -444,8 +535,30 @@ mod tests {
         let mut a = repo.start(11).unwrap();
         let mut b = repo.start(12).unwrap();
         assert_eq!(a.base, b.base);
+        assert_eq!(repo.source(&a, None).unwrap(), "");
+        assert_eq!(repo.source(&b, None).unwrap(), "");
+        let wa = repo.workspace(&a).unwrap();
+        let wb = repo.workspace(&b).unwrap();
+        assert_ne!(wa, wb);
+        let linked = repo.git(&["worktree", "list", "--porcelain"], "").unwrap();
+        for v in [&a, &b] {
+            assert!(linked.contains(&format!("branch refs/heads/{}", v.branch)));
+        }
+        let draft = "<html>草稿</html>";
+        assert_eq!(repo.source(&a, Some(draft)).unwrap(), draft);
+        assert!(!wb.join("index.html").exists());
+        assert_eq!(repo.head(&a.branch).unwrap(), a.base);
         let page = "<html>第一版\r\n</html>";
         repo.commit(&mut a, page, "第一版").unwrap();
+        assert_eq!(fs::read_to_string(wa.join("index.html")).unwrap(), page);
+        assert!(
+            repo.run(Some(&wa), &["status", "--porcelain"], "")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(repo.build_source(&a, draft).is_err());
+        fs::write(wa.join("index.html"), draft).unwrap();
+        assert_eq!(repo.build_source(&a, page).unwrap(), page);
         let mut interrupted = a.clone();
         interrupted.commit.clear();
         repo.commit(&mut interrupted, page, "重试").unwrap();
@@ -478,7 +591,18 @@ mod tests {
         repo.merge(&mut a, page).unwrap();
         assert_eq!(repo.head("main").unwrap(), b.merged);
         assert_eq!(repo.head(&b.branch).unwrap(), b.commit);
-        assert_eq!(repo.start(13).unwrap().base, b.merged);
+        let mut c = repo.start(13).unwrap();
+        assert_eq!(c.base, b.merged);
+        assert_eq!(repo.source(&c, None).unwrap(), page);
+        assert_eq!(repo.source(&c, Some("other")).unwrap(), "other");
+        let wc = repo.workspace(&c).unwrap();
+        fs::write(wc.join("index.html"), "manual edit").unwrap();
+        assert!(repo.commit(&mut c, page, "保护未暂存修改").is_err());
+        assert_eq!(
+            fs::read_to_string(wc.join("index.html")).unwrap(),
+            "manual edit"
+        );
+        assert_eq!(repo.head("main").unwrap(), b.merged);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

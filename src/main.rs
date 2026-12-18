@@ -334,11 +334,14 @@ async fn save_action(db: &Client, owner: i32, t: &mut Task, op: &str) -> Api<()>
     Ok(())
 }
 async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
-    if t.at >= 3 && t.git.branch.is_empty() {
+    if t.at >= 3 && t.at < t.steps.len() {
+        let first = t.git.branch.is_empty();
         release::apply(db, owner, t, Op::Start)
             .await
             .map_err(|e| e.1)?;
-        save(db, owner, t).await.map_err(|e| e.1)?;
+        if first {
+            save(db, owner, t).await.map_err(|e| e.1)?;
+        }
     }
     if t.at == 0 || t.at < t.steps.len() {
         let evidence = if let Some(plan) = &t.lookup {
