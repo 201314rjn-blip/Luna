@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 const base = "http://127.0.0.1:3781",
   browser = await chromium.launch({ channel: "msedge" });
@@ -57,6 +58,9 @@ async function exerciseWindows() {
   assert.equal((await second.boundingBox()).width, 1280);
   await second.locator(".titlebar").dblclick();
   assert.deepEqual(await second.boundingBox(), resized);
+  await second.locator(".close").click();
+  await p.click('#dock [data-open="5"]');
+  assert.deepEqual(await second.boundingBox(), resized);
   await p.click("#arrange");
   const left = await win(0).boundingBox(),
     right = await second.boundingBox();
@@ -96,14 +100,21 @@ async function exerciseWindows() {
   assert.equal(await p.locator(".appWindow:visible").count(), 1);
 }
 const first = () => p.locator(".grid button").first().getAttribute("data-open");
-try {
+async function login(username = "test-admin", password = "IsolatedTest!123") {
   await p.goto(base + "/login");
-  await p.fill("#user", "test-admin");
-  await p.fill("#password", "IsolatedTest!123");
-  if (await p.isVisible("#confirm"))
-    await p.fill("#confirm", "IsolatedTest!123");
+  await p.fill("#user", username);
+  await p.fill("#password", password);
+  if (await p.isVisible("#confirm")) await p.fill("#confirm", password);
   await p.click("#submit");
   await app(0).waitFor();
+}
+async function logout() {
+  await p.click("#profile");
+  await p.click("#logout");
+  await p.waitForURL("**/login");
+}
+try {
+  await login();
   assert.equal(
     (await p.request.get(base + "/workspace")).headers()["x-frame-options"],
     "SAMEORIGIN",
@@ -187,8 +198,23 @@ try {
     await p.click("#home");
   }
   await p.click('#dock [data-open="1"]');
+  await drag(win(1).locator('[data-edge="se"]'), -160, -110);
+  await drag(win(1).locator(".titlebar"), 80, 50);
+  const saved = await win(1).boundingBox();
+  await p.setViewportSize({ width: 390, height: 530 });
   await p.reload();
   await active().locator(".records").waitFor();
+  const small = await win(1).boundingBox();
+  assert.ok(
+    small.x >= 0 &&
+      small.y >= 0 &&
+      small.x + small.width <= 390 &&
+      small.y + small.height <= 530,
+  );
+  await p.setViewportSize({ width: 1366, height: 735 });
+  await p.reload();
+  await active().locator(".records").waitFor();
+  assert.deepEqual(await win(1).boundingBox(), saved);
   assert.equal(
     await p.getAttribute(".appWindow.active .pin", "aria-pressed"),
     "true",
@@ -213,6 +239,30 @@ try {
   await active().locator("[data-task='8172']").first().click();
   await active().locator(".messages .mine").waitFor();
   assert.equal(new URL(p.url()).hash, "#app/0");
+  await p.unroute("**/api/tasks");
+  const username = "layout-" + randomUUID().slice(0, 8),
+    password = randomUUID();
+  const result = await p.evaluate(
+    async (data) =>
+      (
+        await fetch("/api/admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        })
+      ).status,
+    { op: "create", role: 1, username, password },
+  );
+  assert.equal(result, 204);
+  await logout();
+  await login(username, password);
+  await app(1).click();
+  assert.notDeepEqual(await win(1).boundingBox(), saved);
+  await drag(win(1).locator(".titlebar"), 55, 25);
+  await logout();
+  await login();
+  await app(1).click();
+  assert.deepEqual(await win(1).boundingBox(), saved);
   assert.deepEqual(errors, []);
   console.log("Luna OS desktop smoke OK");
 } finally {
