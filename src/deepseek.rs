@@ -23,7 +23,7 @@ fn payload(t: &Task, model: &str) -> Value {
         "thinking":{"type":"disabled"},
         "max_tokens":limit
     });
-    if t.model_role() == 0 {
+    if t.model_role() == 0 || t.review.is_some() {
         body["response_format"] = json!({"type":"json_object"})
     }
     body
@@ -103,6 +103,11 @@ pub async fn model(
                 _ => {
                     json!({"intent":"develop","title":t.chat.last().unwrap()["text"],"reply":"收到"}).to_string()
                 }
+            },
+            1 | 5 if t.review.is_some() => match t.review.as_ref().unwrap().turns {
+                0 => json!({"agree":false,"reason":"缺少验收条件","proposal":"打开页面能看到测试结果"}).to_string(),
+                1 => json!({"agree":false,"reason":"应明确结果内容","proposal":"页面加载后显示 isolated"}).to_string(),
+                _ => json!({"agree":true,"reason":"目标明确，结果可验证"}).to_string()
             },
             1 => "测试需求".into(),
             2 => json!(["完成测试"]).to_string(),
