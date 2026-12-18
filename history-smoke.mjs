@@ -143,6 +143,13 @@ try {
   assert.equal(await b.locator(".thread").count(), 1);
   const git = versions[0].git;
   assert.equal(git.branch, "feature/task-" + y);
+  assert.ok(
+    versions.every((t) =>
+      t.logs.some((l) =>
+        l.text.includes("独立工作区 task-" + t.id + " · " + t.git.branch),
+      ),
+    ),
+  );
   assert.match(git.commit, /^[a-f0-9]{40,64}$/);
   assert.equal(git.base, versions[1].git.base);
   assert.equal(
