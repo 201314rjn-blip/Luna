@@ -60,6 +60,14 @@ try {
   );
   update(1);
   await p.waitForSelector('.liveAgent[aria-label="Luna 副指挥"]');
+  task.review = { turns: 0 };
+  update(1);
+  await p.waitForSelector('.liveAgent[aria-label="Luna 副总指挥"]');
+  assert.match(await p.innerText(".step.current .owner"), /副总指挥/);
+  task.review.turns++;
+  update(1);
+  await p.waitForSelector('.liveAgent[aria-label="Luna 副指挥"]');
+  delete task.review;
   update(2);
   await p.waitForSelector('[data-step="2"].current');
   assert.equal(await p.innerText(".liveAgent .speaker"), "Luna 指挥官");

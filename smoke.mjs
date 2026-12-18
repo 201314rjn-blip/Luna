@@ -86,9 +86,10 @@ try {
     await page.click("#menu");
     await page.click('nav [data-nav="3"]');
     await page.waitForSelector(".model");
-    assert.equal(await page.locator(".model").count(), 5);
-    assert.equal(await page.locator(".model input[type=password]").count(), 5);
-    assert.equal(await page.locator(".model .test").count(), 5);
+    assert.equal(await page.locator(".model").count(), 6);
+    assert.equal(await page.locator(".model input[type=password]").count(), 6);
+    assert.equal(await page.locator(".model .test").count(), 6);
+    assert.match(await page.innerText('.model[data-index="5"]'), /副总指挥/);
     for (const input of await page.locator(".model input").all())
       assert.equal(await input.inputValue(), "");
     await page.locator(".model input").first().fill("test-only");
@@ -131,9 +132,11 @@ try {
         await sheet.decode();
         sheet.src = "/butler.svg";
         await sheet.decode();
-        return nodes.map((node) => getComputedStyle(node).backgroundPosition);
+        sheet.src = "/reviewer.svg";
+        await sheet.decode();
+        return nodes.map((node) => getComputedStyle(node).background);
       });
-    assert.equal(new Set(portraits).size, 5);
+    assert.equal(new Set(portraits).size, 6);
     await page.click('dialog [data-role="4"]');
     assert.match(await page.locator("dialog").innerText(), /Luna 管家/);
     await page.click(".close");

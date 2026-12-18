@@ -26,15 +26,16 @@ const $ = (s) => document.querySelector(s),
     "list-checks",
     "flask-conical",
   ],
-  roles = ["总指挥", "副指挥", "指挥官", "技术官", "管家"],
+  roles = ["总指挥", "副指挥", "指挥官", "技术官", "管家", "副总指挥"],
   jobs = [
     "沟通需求 · 分派职责",
-    "整理需求 · 汇总提交",
+    "整理需求 · 反驳复核",
     "拆分需求 · 规划步骤",
     "承接任务 · 编码开发",
     "日常聊天 · 咨询解答",
+    "质疑初稿 · 修订方案",
   ],
-  colors = ["#7854ed", "#3979f3", "#f19031", "#0cad97", "#d35786"],
+  colors = ["#7854ed", "#3979f3", "#f19031", "#0cad97", "#d35786", "#34788b"],
   statusText = {
     running: "进行中",
     waiting: "待补充",
@@ -64,8 +65,12 @@ const icon = (n) => '<i data-lucide="' + n + '"></i>',
       minute: "2-digit",
       hour12: false,
     });
-const activeRole = (t) => (t.butler_pending ? 4 : Math.min(t.at, 3));
+const stepRole = (t, i) =>
+  i === 1 && t.review?.turns % 2 === 0 ? 5 : Math.min(i, 3);
+const activeRole = (t) => (t.butler_pending ? 4 : stepRole(t, t.at));
 function avatar(i, size = 68) {
+  if (i === 5)
+    return `<span class="avatar" aria-hidden="true" style="--size:${size}px;background: #c4f4f4 url(/reviewer.svg) center/cover"></span>`;
   if (i === 4)
     return `<span class="avatar" aria-hidden="true" style="--size:${size}px;background: #ffe1eb url(/butler.svg) center/cover"></span>`;
   const x = i % 2 ? "100%" : "0%";
@@ -97,7 +102,7 @@ function team(t) {
     "</div>"
   );
 }
-const role = (i) => roles[Math.min(3, i)];
+const role = (t, i) => roles[stepRole(t, i)];
 const moduleDrafts = new Map();
 function businessModule(moduleId) {
   return me.modules.find((m) => m.kind === "business" && m.id === moduleId);
@@ -163,7 +168,7 @@ function progressOf(t) {
     ? "开发已完成"
     : phase + "第 " + (completed + 1) + " 步，共 " + total + " 步";
   const current = done ? "全部步骤已完成" : t.steps[index];
-  const owner = done ? "技术官" : role(index);
+  const owner = done ? "技术官" : role(t, index);
   const percent = total ? Math.round((100 * completed) / total) : 0;
   return {
     planned,
@@ -199,7 +204,7 @@ function stepRows(t, start, end) {
           past = i < t.at;
         return `<li><button data-step="${i}" ${active ? 'aria-current="step"' : ""} class="step ${past ? "past" : active ? "current " + t.status : ""}">
   <span class="num">${n + 1}</span>
-  <span class="stepText"><strong>${esc(name)}</strong><span class="owner">${avatar(Math.min(i, 3), 23)}Luna ${role(i)}</span></span>
+  <span class="stepText"><strong>${esc(name)}</strong><span class="owner">${avatar(stepRole(t, i), 23)}Luna ${role(t, i)}</span></span>
   <em>${past ? icon("check") : ""}${progressLabel(t, i)}</em></button></li>`;
       })
       .join("") +
@@ -217,7 +222,7 @@ function timeline(t) {
  ${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
  ${versionInfo(t)}<div class="stageBox state-${t.status}" role="status">
  <div class="stageTitle"><strong>${p.headline}</strong><span>${p.done ? "100%" : progressLabel(t, t.at)}</span></div>
- ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${avatar(Math.min(t.at, 3), 24)}Luna ${p.owner}</div>`}
+ ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${avatar(activeRole(t), 24)}Luna ${p.owner}</div>`}
  <div class="meter" role="progressbar" aria-label="${p.phase}进度" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.percent}%"></div></div>
  <div class="stageCount">${p.phase}已完成 ${p.completed} / ${p.total} 步${p.done ? "" : " · " + p.percent + "%"}</div>
  </div></div>
@@ -234,7 +239,7 @@ function progressBrief(t, home = false) {
   const p = progressOf(t);
   const target = home ? 'data-task="' + t.id + '"' : "data-show-plan";
   return `<button ${target} class="progressBrief state-${t.status}">
- ${avatar(p.done ? 3 : Math.min(t.at, 3), 34)}
+ ${avatar(p.done ? 3 : activeRole(t), 34)}
  <span class="briefText">${home ? `<strong>${esc(t.title)}</strong>` : ""}
  <span>${p.done ? "开发已完成 · " + p.total + " / " + p.total + " 步" : p.headline + " · " + progressLabel(t, t.at)}</span>
  ${p.done ? "" : `<b>${esc(p.current)} · Luna ${p.owner}</b>`}</span>
@@ -597,7 +602,7 @@ function activeSpeaker(t) {
     return t.status === "failed"
       ? ""
       : `<div class="message liveAgent" role="status">${speaker(activeRole(t))}<div class="bubble">${t.lookup?.kind === "web" ? "正在搜索公开网页…" : t.lookup?.query ? "正在联网查询…" : t.butler_pending ? "正在回复…" : "正在理解你的问题…"}</div></div>`;
-  const agent = Math.min(t.at, 3);
+  const agent = activeRole(t);
   if (t.at === t.steps.length)
     return `<div class="message liveAgent">${speaker(3)}<div class="bubble">${t.status === "failed" ? "源码已保存，Git 提交未完成。重试时无需重新生成网页。" : "正在提交源码…"}</div></div>`;
   const work = [
@@ -609,7 +614,9 @@ function activeSpeaker(t) {
   const line =
     t.status === "failed"
       ? "「" + t.steps[t.at] + "」未完成。重试会从这一步继续。"
-      : work[agent];
+      : t.review
+        ? `第 ${t.review.turns + 1} 次评审 · ${agent === 5 ? "正在核对需求与验收条件…" : "正在复核副总指挥的意见…"}`
+        : work[agent];
   return `<div class="message liveAgent" role="status" aria-label="Luna ${roles[agent]}">${speaker(agent)}<div class="bubble">${esc(line)}</div></div>`;
 }
 function chat(t) {
@@ -1495,7 +1502,7 @@ document.onclick = (e) => {
           replyText(item.summary || "尚未汇总") +
           "</div><hr><p>" +
           item.steps
-            .map((s, i) => esc(i + 1 + ". " + s + " · Luna " + role(i)))
+            .map((s, i) => esc(i + 1 + ". " + s + " · Luna " + role(item, i)))
             .join("<br>") +
           "</p><hr>" +
           item.chat
@@ -1526,13 +1533,13 @@ document.onclick = (e) => {
     const n = i < prepCount ? i + 1 : i - prepCount + 1;
     modal(
       (i < prepCount ? "需求准备" : "开发") + "第 " + n + " 步 · " + t.steps[i],
-      avatar(Math.min(i, 3)) +
+      avatar(stepRole(t, i)) +
         "<p>" +
         progressLabel(t, i) +
         " · Luna " +
-        role(i) +
+        role(t, i) +
         " · " +
-        jobs[Math.min(i, 3)] +
+        jobs[stepRole(t, i)] +
         "</p><p>" +
         esc(
           i === 1

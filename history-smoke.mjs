@@ -92,6 +92,11 @@ try {
     "总指挥",
     "副指挥",
     "总指挥",
+    "副总指挥",
+    "副指挥",
+    "副总指挥",
+    "副指挥",
+    "总指挥",
     "指挥官",
     "总指挥",
     "技术官",
@@ -102,14 +107,22 @@ try {
     speakers,
   );
   assert.equal(
-    await b.innerText('.message[aria-label="Luna 副指挥"] .bubble'),
+    await b
+      .locator('.message[aria-label="Luna 副指挥"] .bubble')
+      .first()
+      .innerText(),
     "测试需求",
   );
   assert.equal(
     await b.innerText('.message[aria-label="Luna 指挥官"] ol li[value="1"]'),
     "完成测试",
   );
-  assert.equal(await b.locator(".message.handoff").count(), 3);
+  assert.equal(await b.locator(".message.handoff").count(), 4);
+  assert.match(
+    await b.locator(".message.handoff").nth(2).innerText(),
+    /最终方案.*页面加载后显示 isolated/s,
+  );
+  assert.equal((await list(b))[0].summary, "页面加载后显示 isolated");
   assert.equal(await b.locator(".reply code").count(), 2);
   assert.equal(await b.inputValue("#chatModule"), selected);
   assert.equal(await b.innerText(".linkedModule"), mod);

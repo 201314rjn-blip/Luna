@@ -10,12 +10,13 @@ pub async fn init(db: &Client) -> Result<(), tokio_postgres::Error> {
       role_id integer PRIMARY KEY,
       model text NOT NULL, api_key text, revision integer NOT NULL DEFAULT 0);
       DO $migration$ BEGIN
-      IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='role_models'::regclass AND conname='role_models_five_roles') THEN
+      IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='role_models'::regclass AND conname='role_models_six_roles') THEN
       ALTER TABLE role_models DROP CONSTRAINT IF EXISTS role_models_role_id_check;
-      ALTER TABLE role_models ADD CONSTRAINT role_models_five_roles CHECK(role_id BETWEEN 0 AND 4);
+      ALTER TABLE role_models DROP CONSTRAINT IF EXISTS role_models_five_roles;
+      ALTER TABLE role_models ADD CONSTRAINT role_models_six_roles CHECK(role_id BETWEEN 0 AND 5);
       END IF;
       END $migration$;
-      INSERT INTO role_models(role_id,model) SELECT n,'deepseek-flash' FROM generate_series(0,4) n ON CONFLICT DO NOTHING").await
+      INSERT INTO role_models(role_id,model) SELECT n,'deepseek-flash' FROM generate_series(0,5) n ON CONFLICT DO NOTHING").await
 }
 
 #[cfg(test)]
@@ -69,7 +70,7 @@ pub struct Edit {
 }
 impl Edit {
     fn validate(&self) -> Result<(), &'static str> {
-        if !(0..=4).contains(&self.role) || !MODELS.contains(&self.model.as_str()) {
+        if !(0..=5).contains(&self.role) || !MODELS.contains(&self.model.as_str()) {
             return Err("角色或模型无效");
         }
         let key = self.key.trim();
@@ -143,6 +144,8 @@ mod tests {
         e.role = 4;
         assert!(e.validate().is_ok());
         e.role = 5;
+        assert!(e.validate().is_ok());
+        e.role = 6;
         assert!(e.validate().is_err());
     }
 }
