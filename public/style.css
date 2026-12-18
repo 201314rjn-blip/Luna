@@ -1131,6 +1131,15 @@ h2 #summary {
   gap: 14px;
   margin: 16px 0;
 }
+.fields [hidden] {
+  display: none;
+}
+.fields .codexInfo {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #52617c;
+}
 .fields label {
   font-size: 13px;
   min-width: 0;

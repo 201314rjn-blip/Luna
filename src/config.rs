@@ -1,4 +1,4 @@
-use super::{Api, Db, deepseek, err};
+use super::{Api, Db, codex, deepseek, err};
 use axum::{Json, extract::State};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,7 +16,13 @@ pub async fn init(db: &Client) -> Result<(), tokio_postgres::Error> {
       ALTER TABLE role_models ADD CONSTRAINT role_models_six_roles CHECK(role_id BETWEEN 0 AND 5);
       END IF;
       END $migration$;
-      INSERT INTO role_models(role_id,model) SELECT n,'deepseek-flash' FROM generate_series(0,5) n ON CONFLICT DO NOTHING").await
+      INSERT INTO role_models(role_id,model) SELECT n,CASE WHEN n=5 THEN 'codex-local' ELSE 'deepseek-flash' END FROM generate_series(0,5) n ON CONFLICT DO NOTHING;
+      DO $codex$ BEGIN
+      IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='role_models'::regclass AND conname='codex_reviewer_only') THEN
+        ALTER TABLE role_models ADD CONSTRAINT codex_reviewer_only CHECK(model <> 'codex-local' OR role_id=5);
+        UPDATE role_models SET model='codex-local', revision=revision+1 WHERE role_id=5 AND model <> 'codex-local';
+      END IF;
+      END $codex$;").await
 }
 
 #[cfg(test)]
@@ -41,7 +47,7 @@ pub async fn list(State(db): State<Db>) -> Api<Json<Value>> {
         .map_err(|_| err("读取模型配置失败"))?;
     let roles:Vec<_>=rows.iter().map(|r|json!({"role":r.get::<_,i32>(0),"model":r.get::<_,String>(1),"custom":r.get::<_,bool>(2),"revision":r.get::<_,i32>(3)})).collect();
     Ok(Json(
-        json!({"models":MODELS,"roles":roles,"hasDefault":!default_key().is_empty()}),
+        json!({"models":MODELS,"reviewerModel":codex::MODEL,"roles":roles,"hasDefault":!default_key().is_empty()}),
     ))
 }
 
@@ -70,6 +76,13 @@ pub struct Edit {
 }
 impl Edit {
     fn validate(&self) -> Result<(), &'static str> {
+        if self.role == 5 && self.model == codex::MODEL {
+            return if self.key.is_empty() && !self.reset {
+                Ok(())
+            } else {
+                Err("本机 Codex 使用登录凭据，无需修改 API 密钥")
+            };
+        }
         if !(0..=5).contains(&self.role) || !MODELS.contains(&self.model.as_str()) {
             return Err("角色或模型无效");
         }
@@ -102,7 +115,9 @@ pub async fn save(State(db): State<Db>, Json(input): Json<Edit>) -> Api<Json<Val
     if rev != input.revision {
         return Err(err(STALE));
     }
-    input.effective(old).map_err(err)?;
+    if input.model != codex::MODEL {
+        input.effective(old).map_err(err)?;
+    }
     let n=db.execute("UPDATE role_models SET model=$1,api_key=CASE WHEN $2 THEN NULL ELSE COALESCE(NULLIF($3,''),api_key) END,revision=revision+1 WHERE role_id=$4 AND revision=$5",
        &[&input.model,&input.reset,&input.key.trim(),&input.role,&input.revision]).await.map_err(|_|err("保存配置失败"))?;
     if n != 1 {
@@ -116,8 +131,12 @@ pub async fn test(State(db): State<Db>, Json(input): Json<Edit>) -> Api<Json<Val
     if rev != input.revision {
         return Err(err(STALE));
     }
-    let key = input.effective(old).map_err(err)?;
     let start = std::time::Instant::now();
+    if input.model == codex::MODEL {
+        codex::test_connection().await.map_err(err)?;
+        return Ok(Json(json!({"ms":start.elapsed().as_millis()})));
+    }
+    let key = input.effective(old).map_err(err)?;
     let body = json!({"model":input.model,"messages":[{"role":"user","content":"Reply only OK"}],"thinking":{"type":"disabled"},"max_tokens":16,"stream":false});
     deepseek::request(&key, &body, 30).await.map_err(err)?;
     Ok(Json(json!({"ms":start.elapsed().as_millis()})))
@@ -145,6 +164,13 @@ mod tests {
         assert!(e.validate().is_ok());
         e.role = 5;
         assert!(e.validate().is_ok());
+        e.model = codex::MODEL.into();
+        assert!(e.validate().is_err());
+        e.key.clear();
+        assert!(e.validate().is_ok());
+        e.role = 1;
+        assert!(e.validate().is_err());
+        e.model = MODELS[0].into();
         e.role = 6;
         assert!(e.validate().is_err());
     }
