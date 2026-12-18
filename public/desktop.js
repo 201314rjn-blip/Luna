@@ -189,7 +189,7 @@ function bounds() {
     minH: Math.min(height, 240),
   };
 }
-function place(w, r, remember = true) {
+function place(w, r) {
   const { width, height, minW, minH } = bounds();
   const sizeX = clamp(r.width, minW, width),
     sizeY = clamp(r.height, minH, height);
@@ -201,7 +201,27 @@ function place(w, r, remember = true) {
   };
   for (const [name, n] of Object.entries(box)) w.node.style[name] = n + "px";
   w.box = box;
-  if (remember) w.preferred = box;
+}
+function rememberBox(w) {
+  w.preferred = w.box;
+  save("window." + w.id, w.preferred);
+}
+function restoreBox(w) {
+  const box = read("window." + w.id, null);
+  if (
+    box &&
+    ["left", "top", "width", "height"].every(
+      (k) => Number.isFinite(box[k]) && box[k] >= 0,
+    ) &&
+    box.width > 0 &&
+    box.height > 0
+  ) {
+    w.preferred = box;
+    place(w, box);
+  } else {
+    place(w, initialBox());
+    rememberBox(w);
+  }
 }
 function initialBox() {
   const { width, height } = bounds();
@@ -216,7 +236,7 @@ function initialBox() {
   };
 }
 new ResizeObserver(() => {
-  for (const w of windows.values()) place(w, w.preferred, false);
+  for (const w of windows.values()) place(w, w.preferred);
 }).observe(stage);
 function visibleWindows() {
   return [...windows.values()].filter((w) => !w.node.hidden);
@@ -322,6 +342,7 @@ function arrange() {
       width: size - gap,
       height: h - gap,
     });
+    rememberBox(w);
   });
   if (active === null) raise(list.at(-1));
 }
@@ -366,6 +387,7 @@ function manipulate(w, e) {
     place(w, box);
   };
   handle.onlostpointercapture = () => {
+    if (Object.keys(start).some((k) => start[k] !== w.box[k])) rememberBox(w);
     handle.onpointermove = handle.onlostpointercapture = null;
     stage.classList.remove("movingWindow");
   };
@@ -407,7 +429,7 @@ function createWindow(m) {
     renderDock();
     notify(pins.includes(m.id) ? "已固定到 Dock" : "已取消固定");
   };
-  place(w, initialBox());
+  restoreBox(w);
   frame.title = m.name;
   frame.src = "/workspace?app=" + m.id;
   windows.set(m.id, w);
