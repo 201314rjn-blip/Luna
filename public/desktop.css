@@ -163,6 +163,7 @@ header button:hover {
   margin-left: 7px;
 }
 #desktop {
+  isolation: isolate;
   height: calc(100dvh - var(--bar));
   overflow: auto;
   scrollbar-width: thin;

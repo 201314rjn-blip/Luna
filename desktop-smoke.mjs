@@ -236,6 +236,19 @@ try {
   await app(5).locator("sup").waitFor();
   assert.equal(await app(2).locator("sup").innerText(), "1");
   await app(5).click();
+  // A different app's desktop badge must stay behind the workspace.
+  await win(5).locator(".maximize").click();
+  assert.equal(
+    await app(2)
+      .locator("sup")
+      .evaluate((badge) => {
+        const { x, y, width, height } = badge.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2)
+          ?.tagName;
+      }),
+    "IFRAME",
+  );
+  await win(5).locator(".maximize").click();
   await active().locator("[data-task='8172']").first().click();
   await active().locator(".messages .mine").waitFor();
   assert.equal(new URL(p.url()).hash, "#app/0");
