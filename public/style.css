@@ -2206,7 +2206,7 @@ body footer {
     width: calc(100% - 28px);
   }
 }
-@media (max-width: 1000px) {
+@media (max-width: 899px) {
   .conversation .workspace.withProgress {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2700,7 +2700,7 @@ dialog #applyThread.danger {
 .startChat:has(.lastPlans) {
   padding-bottom: 4vh;
 }
-@media (max-width: 1000px) {
+@media (max-width: 899px) {
   .conversation .workspace .messages .progress {
     position: static;
     width: 100%;
@@ -3600,4 +3600,167 @@ body.inApp .liveFeature iframe {
   resize: vertical;
   margin-bottom: 14px;
   line-height: 1.6;
+}
+.conversation .workspace.withProgress {
+  grid-template-columns: minmax(0, 1fr) clamp(292px, 26vw, 390px);
+}
+.workspace .progress {
+  background: #fcfbff;
+  min-width: 0;
+}
+.taskIdentity,
+.milestones,
+.milestones span,
+.taskControls,
+.taskNotice,
+.chat .drafting,
+.drafting span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.taskIdentity {
+  margin-bottom: 11px;
+  justify-content: space-between;
+}
+.taskIdentity strong {
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.taskIdentity span {
+  background: #ece9ff;
+  color: #5942bd;
+  padding: 4px 9px;
+  border-radius: 8px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.milestones {
+  font-size: 12px;
+  color: #40556b;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.milestones span { gap: 4px; }
+.milestones svg { width: 15px; color: #118669; }
+.taskControls {
+  flex: none;
+  padding: 12px 16px;
+  border-top: 1px solid #ebe9f5;
+  background: white;
+  color: #656078;
+  font-size: 13px;
+}
+.taskControls button {
+  min-height: 38px;
+  justify-content: center;
+  flex: 1;
+  border-radius: 11px;
+  font-weight: 600;
+  color: #5844be;
+  background: #efedff;
+}
+.taskControls .stopTask, #stopNow {
+  color: #b6324e;
+  background: #fff0f2;
+  border-color: #f6ccd5;
+}
+.taskControls button:hover, #stopNow:hover { filter: brightness(.96); }
+.taskControls svg, .taskNotice svg, .drafting svg { width: 16px; }
+.state-paused, .state-pausing {
+  --ink: #926317;
+  --tint: #fff9ee;
+  --stroke: #f1debf;
+}
+.state-terminated { --ink: #785363; --tint: #fff3f6; --stroke: #f5d6de; }
+.taskNotice {
+  background: #f5f2ff;
+  border-radius: 12px;
+  color: #574583;
+  font-size: 13px;
+  padding: 12px;
+  margin: 14px auto;
+}
+.conversation .planLink {
+  width: max-content;
+  transition: background .18s;
+  max-width: 100%;
+  flex: none;
+  align-self: center;
+  margin: 6px auto;
+  padding: 8px 15px;
+  background: #f7f5ff;
+  color: #523bb5;
+  font-size: 13px;
+  border-radius: 20px;
+  box-shadow: 0 3px 12px #34267825;
+}
+.planLink svg { width: 16px; height: 16px; }
+.discussion {
+  padding: 10px 14px;
+  margin: 12px auto;
+  background: #f7f6ffef;
+  border-radius: 14px;
+}
+.discussion summary {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: #534592;
+  gap: 6px;
+  cursor: pointer;
+}
+.discussion summary svg { margin-left: auto; width: 16px; }
+.discussion .message .speaker { color: #34324e; text-shadow: none; }
+.compactControls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 6px;
+}
+.compactControls .taskControls {
+  background: transparent;
+  border: none;
+  padding: 0;
+  gap: 5px;
+}
+.compactControls .taskControls button { min-height: 34px; padding: 0 10px; white-space: nowrap; }
+.compactControls .taskControls.stopped { color: white; }
+.compactControls .planLink { padding: 8px 10px; font-size: 12px; }
+@media (max-width: 500px) {
+  .compactControls svg, .drafting span { display: none; }
+  .conversation .composer.drafting { margin: 8px; }
+}
+.conversation .composer.drafting { padding: 10px 14px; }
+.drafting span { color: #726c91; font-size: 12px; flex: none; }
+.conversation .composer.drafting textarea { min-height: 28px; font-size: 14px; }
+@media (min-width: 900px) {
+  .conversation .workspace.withProgress .overview { flex: none; }
+  .conversation .workspace.withProgress .progress h2 { height: 50px; min-height: 50px; }
+  .conversation .workspace.withProgress .progress {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .conversation .workspace.withProgress .scroll { min-height: 0; overflow-y: auto; }
+}
+@media (min-width: 900px) and (max-height: 440px) {
+  .conversation .workspace.withProgress .progress .overview {
+    max-height: 38vh;
+    overflow: auto;
+  }
+}
+@media (min-width: 900px) and (max-height: 570px) {
+  .conversation .progress .stageCount, .conversation .progress .versionInfo { display: none; }
+  .conversation .progress .overview { padding: 6px 14px 0; }
+  .conversation .workspace .progress h2 { min-height: 38px; height: 38px; }
+  .progress .stageBox { padding: 7px 11px; }
+  .progress .stageNow { margin-block: 3px; }
+  .taskControls { padding: 6px 12px; }
 }

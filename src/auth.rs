@@ -228,7 +228,7 @@ pub async fn logout(State(db): State<Db>, h: HeaderMap) -> Api<Response> {
 pub async fn busy(State(db): State<Db>) -> Api<Json<bool>> {
     Ok(Json(
         db.query_opt(
-            "SELECT 1 FROM tasks t JOIN conversations c ON c.id=t.conversation_id WHERE c.deleted_at IS NULL AND body->>'status'='running' LIMIT 1",
+            "SELECT 1 FROM tasks t JOIN conversations c ON c.id=t.conversation_id WHERE c.deleted_at IS NULL AND body->>'status' IN ('running','pausing') LIMIT 1",
             &[],
         )
         .await

@@ -157,6 +157,26 @@ impl Task {
         self.status = "running".into();
         self.error.clear();
     }
+    fn control(&mut self, op: &str) -> Result<(), String> {
+        if !self.is_task || self.butler_pending || self.steps.is_empty() {
+            return Err("当前会话没有可控制的业务任务".into());
+        }
+        let (status, note) = match (op, self.status.as_str()) {
+            ("pause", "running") if self.at < self.steps.len() => ("pausing", "已请求暂停"),
+            ("resume", "paused") => ("running", "用户继续执行任务"),
+            ("terminate", "running") if self.at == self.steps.len() => {
+                return Err("正在提交并构建版本，无法中断".into());
+            }
+            (
+                "terminate",
+                "running" | "pausing" | "paused" | "confirming" | "waiting" | "failed",
+            ) => ("terminated", "用户已终止任务，保留已保存的进度"),
+            _ => return Err("当前状态不支持此操作".into()),
+        };
+        self.status = status.into();
+        self.log(note);
+        Ok(())
+    }
     fn decide_proposal(&mut self, change: Option<&str>) -> Result<(), String> {
         if self.status != "confirming"
             || self.at != 1
@@ -452,11 +472,28 @@ impl Task {
     }
 }
 async fn save(db: &Client, owner: i32, t: &mut Task) -> Api<()> {
+    let rev = t.rev;
+    let result = save_action(db, owner, t, "").await;
+    if result.is_ok() {
+        return result;
+    }
+    // Only a pause request may be reconciled with an in-flight step.
+    // A terminated task or any other newer revision always wins.
+    let latest = load(db, owner, t.id).await?;
+    if latest.rev != rev + 1 || latest.status != "pausing" {
+        return result;
+    }
+    t.rev = latest.rev;
+    if t.status == "running" {
+        t.status = "paused".into();
+        t.log("已保存进度，任务暂停");
+    }
     save_action(db, owner, t, "").await
 }
 async fn save_action(db: &Client, owner: i32, t: &mut Task, op: &str) -> Api<()> {
     let old = t.rev;
-    t.rev += 1;
+    let mut body = json!(t);
+    body["rev"] = json!(old + 1);
     let update = "UPDATE tasks t SET body=$1,rev=rev+1 FROM conversations c WHERE t.id=$2 AND t.rev=$3 AND t.conversation_id=c.id AND c.owner_id=$4 AND c.deleted_at IS NULL";
     // A new official version and the publisher's task must become visible together.
     let sql = if op == "beta_pin" {
@@ -478,13 +515,14 @@ async fn save_action(db: &Client, owner: i32, t: &mut Task, op: &str) -> Api<()>
         update.to_owned()
     };
     if db
-        .execute(&sql, &[&json!(t), &t.id, &old, &owner])
+        .execute(&sql, &[&body, &t.id, &old, &owner])
         .await
         .map_err(err)?
         != 1
     {
         return Err(err("任务已更新，请刷新"));
     }
+    t.rev = old + 1;
     Ok(())
 }
 async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
@@ -495,6 +533,9 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
             .map_err(|e| e.1)?;
         if first {
             save(db, owner, t).await.map_err(|e| e.1)?;
+            if t.status != "running" {
+                return Ok(());
+            }
         }
     }
     if t.at == 0 || t.at < t.steps.len() {
@@ -526,7 +567,7 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
         if t.status == "done" {
             // Persist the exact candidate before touching the ref. Retry only Git after a crash.
             t.status = "running".into();
-            save(db, owner, t).await.map_err(|e| e.1)?;
+            return Ok(());
         }
     }
     if t.at == t.steps.len() {
@@ -550,7 +591,16 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
 }
 async fn run(db: Db, owner: i32, mut t: Task) {
     while t.status == "running" {
-        if let Err(e) = step(&db, owner, &mut t).await {
+        let id = t.id;
+        let cancellable = t.is_task && t.at < t.steps.len();
+        let result = tokio::select! {
+            result = step(&db, owner, &mut t) => result,
+            _ = wait_for_termination(&db, id), if cancellable => return,
+        };
+        if t.status == "paused" {
+            return;
+        }
+        if let Err(e) = result {
             t.error = e;
             t.status = "failed".into();
             if t.is_task && !t.butler_pending {
@@ -560,6 +610,21 @@ async fn run(db: Db, owner: i32, mut t: Task) {
         if let Err(e) = save(&db, owner, &mut t).await {
             eprintln!("{e:?}");
             break;
+        }
+    }
+}
+async fn wait_for_termination(db: &Client, id: i64) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if let Ok(Some(row)) = db
+            .query_opt(
+                "SELECT body->>'status'='terminated' FROM tasks WHERE id=$1",
+                &[&id],
+            )
+            .await
+            && row.get::<_, bool>(0)
+        {
+            return;
         }
     }
 }
@@ -637,7 +702,10 @@ async fn action(
     match a.op.as_str() {
         "ask"
             if t.status.is_empty()
-                || matches!(t.status.as_str(), "chat" | "waiting" | "failed" | "done") =>
+                || matches!(
+                    t.status.as_str(),
+                    "chat" | "waiting" | "failed" | "done" | "terminated"
+                ) =>
         {
             let m = a.msg.as_deref().unwrap_or("").trim();
             if m.is_empty() || m.len() > 12000 {
@@ -652,7 +720,7 @@ async fn action(
             {
                 return Err(err("同一功能的新版本不能切换模块"));
             }
-            if t.status == "done"
+            if matches!(t.status.as_str(), "done" | "terminated")
                 || !t.git.branch.is_empty()
                 || (t.status == "failed" && t.is_task && t.at > 0)
             {
@@ -676,6 +744,7 @@ async fn action(
             t.auto_develop = a.auto_develop.unwrap_or(false);
             t.ask(m)
         }
+        "pause" | "resume" | "terminate" => t.control(&a.op).map_err(err)?,
         "confirm" => t.decide_proposal(None).map_err(err)?,
         "revise" => t
             .decide_proposal(Some(a.msg.as_deref().unwrap_or_default()))
@@ -938,7 +1007,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     client
         .batch_execute("CREATE TEMP TABLE smoke_marker(i int); SET search_path TO pg_temp")
         .await?;
-    client.batch_execute("CREATE SEQUENCE IF NOT EXISTS task_ids; CREATE TABLE IF NOT EXISTS tasks(id bigint PRIMARY KEY,rev int NOT NULL,body jsonb NOT NULL); UPDATE tasks SET body=body||jsonb_build_object('status','failed','error','服务重启，请重试当前步骤','rev',rev+1),rev=rev+1 WHERE body->>'status'='running'").await?;
+    client.batch_execute("CREATE SEQUENCE IF NOT EXISTS task_ids; CREATE TABLE IF NOT EXISTS tasks(id bigint PRIMARY KEY,rev int NOT NULL,body jsonb NOT NULL); UPDATE tasks SET body=body||jsonb_build_object('status','failed','error','服务重启，请重试当前步骤','rev',rev+1),rev=rev+1 WHERE body->>'status'='running';
+    UPDATE tasks SET body=body||jsonb_build_object('status','paused','rev',rev+1),rev=rev+1 WHERE body->>'status'='pausing'").await?;
     config::init(&client).await?;
     auth::init(&client).await?;
     conversations::init(&client).await?;
@@ -1197,6 +1267,27 @@ mod tests {
         assert!(t.decide_proposal(None).is_err());
         review(&mut t);
         assert_eq!((t.proposal_no, t.status.as_str()), (2, "confirming"));
+    }
+    #[test]
+    fn task_controls_respect_state_and_commit_boundary() {
+        let mut t = Task::default();
+        t.ask("开发库存页面");
+        assert!(t.control("pause").is_err());
+        t.advance(r#"{"intent":"develop","reply":"收到"}"#).unwrap();
+        t.control("pause").unwrap();
+        assert!(t.control("resume").is_err());
+        t.status = "paused".into();
+        t.control("resume").unwrap();
+        assert_eq!(t.at, 1);
+        t.at = t.steps.len();
+        assert!(t.control("pause").is_err());
+        assert!(t.control("terminate").is_err());
+        t.status = "done".into();
+        assert!(t.control("terminate").is_err());
+        t.status = "paused".into();
+        t.control("terminate").unwrap();
+        assert!(t.control("resume").is_err());
+        assert_eq!(t.status, "terminated");
     }
     #[test]
     fn unresolved_review_waits_before_planning() {

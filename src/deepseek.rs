@@ -84,6 +84,9 @@ pub async fn model(
             .as_str()
             .is_some_and(|s| s.starts_with("isolated-history-"))
     }) {
+        if t.chat[0]["text"] == "isolated-history-controls" && matches!(t.model_role(), 2 | 3) {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
         return Ok(match t.model_role() {
             4 if evidence.is_some_and(|e|e.data["检索结果"].is_array()) => "已查询公开网页 [1]。".into(),
             4 if evidence.is_some() => "已获取上海天气预报。".into(),
