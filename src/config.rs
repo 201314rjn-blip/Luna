@@ -10,13 +10,14 @@ pub async fn init(db: &Client) -> Result<(), tokio_postgres::Error> {
       role_id integer PRIMARY KEY,
       model text NOT NULL, api_key text, revision integer NOT NULL DEFAULT 0);
       DO $migration$ BEGIN
-      IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='role_models'::regclass AND conname='role_models_six_roles') THEN
+      IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='role_models'::regclass AND conname='role_models_seven_roles') THEN
       ALTER TABLE role_models DROP CONSTRAINT IF EXISTS role_models_role_id_check;
       ALTER TABLE role_models DROP CONSTRAINT IF EXISTS role_models_five_roles;
-      ALTER TABLE role_models ADD CONSTRAINT role_models_six_roles CHECK(role_id BETWEEN 0 AND 5);
+      ALTER TABLE role_models DROP CONSTRAINT IF EXISTS role_models_six_roles;
+      ALTER TABLE role_models ADD CONSTRAINT role_models_seven_roles CHECK(role_id BETWEEN 0 AND 6);
       END IF;
       END $migration$;
-      INSERT INTO role_models(role_id,model) SELECT n,CASE WHEN n=5 THEN 'codex-local' ELSE 'deepseek-flash' END FROM generate_series(0,5) n ON CONFLICT DO NOTHING;
+      INSERT INTO role_models(role_id,model) SELECT n,CASE WHEN n=5 THEN 'codex-local' ELSE 'deepseek-flash' END FROM generate_series(0,6) n ON CONFLICT DO NOTHING;
       DO $codex$ BEGIN
       IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='role_models'::regclass AND conname='codex_reviewer_only') THEN
         ALTER TABLE role_models ADD CONSTRAINT codex_reviewer_only CHECK(model <> 'codex-local' OR role_id=5);
@@ -83,7 +84,7 @@ impl Edit {
                 Err("本机 Codex 使用登录凭据，无需修改 API 密钥")
             };
         }
-        if !(0..=5).contains(&self.role) || !MODELS.contains(&self.model.as_str()) {
+        if !(0..=6).contains(&self.role) || !MODELS.contains(&self.model.as_str()) {
             return Err("角色或模型无效");
         }
         let key = self.key.trim();
@@ -172,6 +173,8 @@ mod tests {
         assert!(e.validate().is_err());
         e.model = MODELS[0].into();
         e.role = 6;
+        assert!(e.validate().is_ok());
+        e.role = 7;
         assert!(e.validate().is_err());
     }
 }

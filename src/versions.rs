@@ -15,7 +15,7 @@ pub struct Build {
     built_at: u64,
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn root() -> PathBuf {

@@ -26,7 +26,15 @@ const $ = (s) => document.querySelector(s),
     "list-checks",
     "flask-conical",
   ],
-  roles = ["总指挥", "副指挥", "指挥官", "技术官", "管家", "副总指挥"],
+  roles = [
+    "总指挥",
+    "副指挥",
+    "指挥官",
+    "技术官",
+    "管家",
+    "副总指挥",
+    "测试官",
+  ],
   jobs = [
     "沟通需求 · 分派职责",
     "整理需求 · 反驳复核",
@@ -34,8 +42,17 @@ const $ = (s) => document.querySelector(s),
     "承接任务 · 编码开发",
     "日常聊天 · 咨询解答",
     "质疑初稿 · 修订方案",
+    "功能测试 · 缺陷回归",
   ],
-  colors = ["#7854ed", "#3979f3", "#f19031", "#0cad97", "#d35786", "#34788b"],
+  colors = [
+    "#7854ed",
+    "#3979f3",
+    "#f19031",
+    "#0cad97",
+    "#d35786",
+    "#34788b",
+    "#ba568c",
+  ],
   statusText = {
     running: "进行中",
     pausing: "暂停中",
@@ -70,13 +87,17 @@ const icon = (n) => '<i data-lucide="' + n + '"></i>',
       hour12: false,
     });
 const stepRole = (t, i) =>
-  i === 1 && t.review?.coordinate
-    ? 0
-    : i === 1 && t.review?.turns % 2 === 0
-      ? 5
-      : Math.min(i, 3);
+  t.suite?.indices.includes(i)
+    ? 6
+    : i === 1 && t.review?.coordinate
+      ? 0
+      : i === 1 && t.review?.turns % 2 === 0
+        ? 5
+        : Math.min(i, 3);
 const activeRole = (t) => (t.butler_pending ? 4 : stepRole(t, t.at));
 function avatar(i, size = 68) {
+  if (i === 6)
+    return `<span class="avatar" aria-hidden="true" style="--size:${size}px;position:relative;background:#ffdae9 url(/reviewer.svg) center/cover;filter:hue-rotate(150deg)"><span style="position:absolute;right:0;bottom:0;background:#187956;color:white;line-height:1;border-radius:50%;font-size:${size * 0.42}px">✓</span></span>`;
   if (i === 5)
     return `<span class="avatar" aria-hidden="true" style="--size:${size}px;background: #c4f4f4 url(/reviewer.svg) center/cover"></span>`;
   if (i === 4)
@@ -672,12 +693,28 @@ function activeSpeaker(t) {
   const line =
     t.status === "failed"
       ? "「" + t.steps[t.at] + "」未完成。重试会从这一步继续。"
-      : t.review?.coordinate
-        ? "正在协调尚未解决的争议…"
-        : t.review
-          ? `第 ${t.review.turns + 1} 次评审 · ${agent === 5 ? "正在核对需求与验收条件…" : "正在复核副总指挥的意见…"}`
-          : work[agent];
+      : agent === 6
+        ? t.suite.cases.length
+          ? "正在使用 Edge 测试网页并检查数据隔离…"
+          : "正在根据最终方案生成测试用例…"
+        : t.review?.coordinate
+          ? "正在协调尚未解决的争议…"
+          : t.review
+            ? `第 ${t.review.turns + 1} 次评审 · ${agent === 5 ? "正在核对需求与验收条件…" : "正在复核副总指挥的意见…"}`
+            : work[agent];
   return `<div class="message liveAgent" role="status" aria-label="Luna ${roles[agent]}">${speaker(agent)}<div class="bubble">${esc(line)}</div></div>`;
+}
+function testReport(t) {
+  const suite = t.suite;
+  if (!suite?.reports.length) return "";
+  return `<section class="reviewBoard" aria-label="测试报告"><div class="reviewHeading">Luna 测试官 · 测试报告<span>${suite.cases.length} 条用例</span></div>
+${suite.reports
+  .map((r, i) => {
+    const passed = r.results.filter((x) => x.ok).length;
+    return `<details class="${passed === r.results.length ? "sealed" : "contested"}"><summary>第 ${i + 1} 轮 · ${esc(r.digest.slice(0, 10))}<span>${passed} / ${r.results.length} 通过</span></summary><div>${r.results.map((x) => `<p>${x.ok ? "✓" : "✗"} ${esc(x.name)} ${esc(x.error || "")}</p>`).join("")}</div></details>`;
+  })
+  .join("")}
+<details><summary>用例与条款对应关系</summary><div>${suite.cases.map((c) => `<p><b>${esc(c.kind)}</b>${esc(c.name)} · 条款 ${c.covers.map((id) => esc(t.board?.[id - 1]?.dimension || String(id))).join("、")}<br>${c.steps.map((s) => esc([s.op, s.selector, s.value].join(" "))).join(" → ")}</p>`).join("")}</div></details></section>`;
 }
 function reviewBoard(t) {
   if (!t.board?.length) return "";
@@ -773,7 +810,7 @@ function chat(t) {
       ? `<button id="summary" class="planLink">${icon("file-text")}${t.at >= 2 ? "查看最终方案" : "查看需求草稿"}${t.proposal_no && t.at >= 2 ? " · V" + t.proposal_no : ""}${icon("chevron-right")}</button>`
       : "";
   const controls = inline && hasPlan(t) && progressOpen ? taskControls(t) : "";
-  return `<article class="card chat">${header}<div class="messages" role="log">${messages}${activeSpeaker(t)}
+  return `<article class="card chat">${header}<div class="messages" role="log">${messages}${testReport(t)}${activeSpeaker(t)}
  ${t.error && t.status === "failed" ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试</button>' : ""}${hasPlan(t) && inline && progressOpen ? timeline(t, true) : ""}</div>${controls ? `<div class="compactControls">${plan}${controls}</div>` : plan}${progressOpen || !hasPlan(t) ? "" : progressBrief(t)}${bottom}</article>`;
 }
 document.addEventListener("click", async (e) => {
@@ -1074,7 +1111,7 @@ function releaseRow(t) {
   <button data-task="${t.id}"><strong>#${t.id}　${esc(t.title)}</strong></button>
   <p>${time(t.chat.find((m) => !m.chat_only)?.time || t.chat[0].time, true)} <span class="review ${state}">${label}</span></p>
   ${versionInfo(t) || "<p>历史版本 · 首次登记测试时将创建分支并提交</p>"}
-  ${buildSummary(t)}
+  ${buildSummary(t)}${page === 6 ? testReport(t) : ""}
   ${page === 6 ? `<p>${verified ? "运行版本已验证" : pinned ? "待重新加载验证" : "尚未指定此版本"} · ${pass ? "质量测试通过" : "请加载后按需求验收"}</p>` : ""}
   ${page === 4 ? `<div class="gateStatus ${current ? "ready" : ""}" role="status"><b>${esc(target?.name || "发布门控")}</b><span>${reason}</span></div>${fields}` : ""}
   </div><div class="releaseActions">${controls}${upgradeButton(t)}</div></div>`;
