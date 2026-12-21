@@ -144,7 +144,7 @@ try {
         await sheet.decode();
         return nodes.map((node) => getComputedStyle(node).background);
       });
-    assert.equal(new Set(portraits).size, 6);
+    assert.equal(new Set(portraits).size, 7);
     await page.click('dialog [data-role="4"]');
     assert.match(await page.locator("dialog").innerText(), /Luna 管家/);
     await page.click(".close");

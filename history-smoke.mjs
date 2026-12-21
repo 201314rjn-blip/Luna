@@ -135,6 +135,7 @@ try {
     "指挥官",
     "总指挥",
     "技术官",
+    "测试官",
     "总指挥",
   ].map((name) => "Luna " + name);
   assert.deepEqual(

@@ -136,6 +136,10 @@ pub async fn model(
             ),
             1 => super::review::draft_fixture("测试需求"),
             2 => json!(["完成测试"]).to_string(),
+            3 if t.chat[0]["text"]=="isolated-history-regression" => format!(
+                r#"<html><body><input id="n"><button onclick="document.querySelector('output').innerText=Number(n.value) {} 0?'正确':'错误'">验证</button><output></output></body></html>"#,
+                if t.suite.indices.is_empty(){">"}else{">="}
+            ),
             _ => format!(
                 "<html><title>测试功能 {} · 本机离线</title><body>isolated</body></html>",
                 t.id
