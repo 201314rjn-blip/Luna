@@ -29,10 +29,17 @@ try {
   assert.equal(t.suite.reports[1].digest, t.build.sha256);
   assert.deepEqual(
     t.suite.reports[0].results.filter((r) => !r.ok).map((r) => r.name),
-    ["边界"],
+    ["功能", "边界"],
   );
   assert.ok(t.suite.reports[1].results.every((r) => r.ok));
   assert.ok(!t.qa_digest);
+  assert.equal(t.suite.triage.fixes, 1);
+  assert.equal(t.suite.triage.revisions, 1);
+  assert.equal(t.suite.original_cases[0].steps[0].selector, "#old-input");
+  assert.equal(t.suite.cases[0].steps[0].selector, "#n");
+  assert.doesNotMatch(t.suite.triage.brief, /定位失效/);
+  await page.locator(".diagnoses summary").click();
+  assert.match(await page.innerText(".diagnoses"), /功能缺陷.*边界/s);
   await page.locator(".reviewBoard .sealed summary").last().click();
   assert.match(await page.innerText(".messages"), /非所有者读取拦截/);
   console.log("Regression and version binding OK");

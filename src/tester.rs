@@ -1,23 +1,26 @@
 use super::*;
+mod triage;
 use std::{process::Stdio, time::Duration};
 use tokio::io::AsyncWriteExt;
 static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 #[derive(Default, Serialize, Deserialize)]
 pub struct Suite {
+    #[serde(default)]
+    pub triage: triage::Triage,
     pub indices: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     original_cases: Vec<Case>,
     cases: Vec<Case>,
     reports: Vec<Report>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Case {
     name: String,
     kind: String,
     covers: Vec<usize>,
     steps: Vec<ActionStep>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct ActionStep {
     op: String,
     selector: String,
@@ -100,7 +103,7 @@ async fn plan(db: &Client, t: &Task) -> Result<Vec<Case>, String> {
         .map(|(k, input, expected)| {
             let steps = if regression {
                 json!([
-                    {"op":"fill","selector":"input","value":input},
+                    {"op":"fill","selector":if *k=="功能"{"#old-input"}else{"input"},"value":input},
                     {"op":"click","selector":"button"},
                     {"op":"text","selector":"output","value":expected}
                 ])
@@ -201,6 +204,16 @@ impl Task {
         }
         Ok(())
     }
+    pub fn repair_brief(&self) -> String {
+        if self.suite.triage.brief.is_empty() {
+            return self.defects();
+        }
+        format!(
+            "{}\n用户补充：{}",
+            self.suite.triage.brief,
+            json!(self.suite.triage.answers)
+        )
+    }
     pub fn defects(&self) -> String {
         self.suite
             .reports
@@ -221,7 +234,22 @@ impl Task {
             self.log(&format!("已生成 {} 条测试用例", self.suite.cases.len()));
             return Ok(());
         }
-        let mut results = browser(self).await?;
+        if let Some(agent) = self.suite.triage.role {
+            return self.diagnose(db, agent).await;
+        }
+        let mut results = match browser(self).await {
+            Ok(r) => r,
+            Err(e) => return self.recover_browser(&e),
+        };
+        if results.iter().any(|x| {
+            !x.ok
+                && (x
+                    .error
+                    .contains("Target page, context or browser has been closed")
+                    || x.error.contains("Target crashed"))
+        }) {
+            return self.recover_browser("浏览器会话已关闭");
+        }
         let guest = Member {
             id: -1,
             name: String::new(),
@@ -251,10 +279,8 @@ impl Task {
         let round = self.suite.reports.len();
         let result = if failed == 0 {
             "通过，准备提交"
-        } else if round <= 2 {
-            "退回技术官修复"
         } else {
-            "自动修复已达上限"
+            "正在分析失败原因"
         };
         self.report(
             6,
@@ -264,12 +290,10 @@ impl Task {
             ),
         );
         self.log(&format!("测试 {total} 项，失败 {failed} 项 · {result}"));
-        if failed > 0 && round > 2 {
-            return Err("回归未通过，已停止自动修改。可重试测试或提出新的修改需求。".into());
-        }
-        self.at += 1;
         if failed > 0 {
-            self.steps.push(format!("修复第 {round} 轮测试缺陷"));
+            self.suite.triage.role = Some(6)
+        } else {
+            self.at += 1;
         }
         Ok(())
     }
