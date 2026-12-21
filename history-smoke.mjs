@@ -38,7 +38,8 @@ const post = (p, path, data) =>
   );
 const list = (p) =>
   p.evaluate(async () => await (await fetch("/api/tasks")).json());
-const send = async (p, msg) => {
+const send = async (p, msg, mode = "manual") => {
+  if (mode === "auto") await p.check("#autoDevelop");
   const response = p.waitForResponse(
     (r) => r.url().endsWith("/api/tasks") && r.request().method() === "POST",
   );
@@ -47,6 +48,31 @@ const send = async (p, msg) => {
   const res = await response;
   assert.equal(res.status(), 200);
   const id = await res.json();
+  if (mode !== "auto") {
+    const card = p.locator('[data-proposal="' + id + '"]');
+    await card.waitFor();
+    const pending = (await list(p)).find((t) => t.id === id);
+    assert.equal(pending.status, "confirming");
+    assert.equal(pending.git.branch, "");
+    assert.equal(pending.steps.length, 3);
+    assert.equal(
+      await post(p, "tasks", { op: "retry", id, rev: pending.rev }),
+      400,
+    );
+    if (mode === "edit") {
+      await card.locator("summary").click();
+      await card.locator(".message").first().waitFor();
+      await card.locator("#reviseProposal").click();
+      await p.fill("#proposalChange", "请补充验收条件");
+      await p.click("#submitChange");
+      await card.locator(".proposalTop span:text-is('V2')").waitFor();
+      assert.equal(
+        await post(p, "tasks", { op: "confirm", id, rev: pending.rev }),
+        400,
+      );
+    }
+    await card.locator('[data-action="confirm"]').click();
+  }
   await p.waitForSelector('a[href="/beta/' + id + '"]');
   return id;
 };
@@ -202,7 +228,7 @@ try {
   // A second publisher can independently release another feature.
   await a.reload();
   await a.selectOption("#chatModule", { label: mod });
-  const other = await send(a, "isolated-history-race-" + suffix);
+  const other = await send(a, "isolated-history-race-" + suffix, "edit");
   const decide = async (op) => {
     const task = (await list(a)).find((t) => t.id === other);
     return post(a, "tasks", { op, id: other, rev: task.rev });
@@ -304,7 +330,7 @@ try {
   await b.click(".thread");
   assert.equal(await b.inputValue("#chatModule"), selected);
   await b.selectOption("#chatModule", "");
-  await send(b, "取消关联");
+  await send(b, "取消关联", "auto");
   assert.equal((await list(b))[0].git.base, published.git.merged);
   assert.equal((await list(b))[0].module_id, null);
   const unlinked = (await list(b))[0];

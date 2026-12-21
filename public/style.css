@@ -3464,3 +3464,140 @@ body.inApp.mobile aside {
 body.inApp .liveFeature iframe {
   height: calc(100dvh - 44px);
 }
+.composer .autoDevelop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 7px;
+  font-size: 12px;
+  color: #595f78;
+  cursor: pointer;
+}
+.autoDevelop input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #6351d9;
+}
+.pendingLabel,
+.proposalTop small {
+  flex: none;
+  font-size: 12px;
+  color: #86480b;
+  background: #fff1d7;
+  padding: 3px 8px;
+  border-radius: 20px;
+}
+.proposal {
+  container-type: inline-size;
+  margin: 20px auto 12px;
+  padding: clamp(15px, 3vw, 26px);
+  background: linear-gradient(155deg, #f0edff, transparent 180px), white;
+  border: 1px solid #d4d0f5;
+  box-shadow: 0 10px 32px #32227818;
+  border-radius: 20px;
+  color: #242744;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 12px;
+}
+.proposalTop,
+.proposalModule,
+.reviewed,
+.proposal .proposalActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.proposalTop {
+  color: #5844bb;
+  font-weight: 650;
+}
+.proposalTop span {
+  font-size: 13px;
+}
+.proposalTop small {
+  margin-left: auto;
+}
+.proposal h3 {
+  margin: 18px 0 7px;
+  font-size: 20px;
+}
+.proposalModule,
+.proposal .proposalActions small {
+  color: #626682;
+  font-size: 13px;
+}
+.proposalModule svg {
+  width: 16px;
+  flex: none;
+}
+.proposal > .reply {
+  margin: 18px 0;
+  border-block: 1px solid #eae9f6;
+  padding: 15px 0;
+  font-size: 15px;
+  line-height: 1.65;
+}
+.proposal .reviewed {
+  color: #116956;
+  font-size: 13px;
+}
+.reviewed .avatar + .avatar {
+  margin-left: -13px;
+  box-shadow: 0 0 0 2px white;
+}
+.proposal details {
+  margin: 12px 0 18px;
+}
+.proposal summary {
+  color: #5b49ae;
+  cursor: pointer;
+  font-size: 13px;
+}
+.proposal .proposalActions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding: 10px 0;
+  border-top: 1px solid #eae9f6;
+  z-index: 1;
+}
+.proposal .proposalActions .primary {
+  color: white;
+  background: #6046d8;
+  border-color: #6046d8;
+}
+.proposal .proposalActions .primary:hover {
+  background: #5037bd;
+}
+.pendingLabel::before,
+.proposal small::before {
+  display: none;
+}
+.proposal .proposalActions small {
+  margin-right: auto;
+}
+.proposal .proposalActions button {
+  white-space: nowrap;
+  min-height: 40px;
+}
+@container (max-width: 460px) {
+  .proposal .proposalActions small {
+    width: 100%;
+  }
+  .proposal .proposalActions button {
+    flex: 1;
+    padding: 8px;
+  }
+}
+#proposalChange {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #c9c7dd;
+  border-radius: 12px;
+  resize: vertical;
+  margin-bottom: 14px;
+  line-height: 1.6;
+}
