@@ -714,6 +714,7 @@ ${suite.reports
     return `<details class="${passed === r.results.length ? "sealed" : "contested"}"><summary>第 ${i + 1} 轮 · ${esc(r.digest.slice(0, 10))}<span>${passed} / ${r.results.length} 通过</span></summary><div>${r.results.map((x) => `<p>${x.ok ? "✓" : "✗"} ${esc(x.name)} ${esc(x.error || "")}</p>`).join("")}</div></details>`;
   })
   .join("")}
+${suite.original_cases?.length ? `<details><summary>修订前的原始用例</summary><div>${suite.original_cases.map((c) => `<p><b>${esc(c.name)}</b>${c.steps.map((s) => esc([s.op, s.selector, s.value].join(" "))).join(" → ")}</p>`).join("")}</div></details>` : ""}
 <details><summary>用例与条款对应关系</summary><div>${suite.cases.map((c) => `<p><b>${esc(c.kind)}</b>${esc(c.name)} · 条款 ${c.covers.map((id) => esc(t.board?.[id - 1]?.dimension || String(id))).join("、")}<br>${c.steps.map((s) => esc([s.op, s.selector, s.value].join(" "))).join(" → ")}</p>`).join("")}</div></details></section>`;
 }
 function reviewBoard(t) {

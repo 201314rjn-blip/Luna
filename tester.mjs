@@ -8,6 +8,24 @@ const browser = await chromium.launch({
 });
 const results = [];
 const url = "https://luna.invalid/candidate";
+// Assertions can describe a collection. Actions must still resolve to one control.
+async function checkGroup(el, step) {
+  const visible = el.filter({ visible: true });
+  if (step.op === "hidden") return visible.first().waitFor({ state: "hidden" });
+  if (step.op === "visible")
+    return visible.first().waitFor({ state: "visible" });
+  const normalize = (text) => text.replace(/\s+/g, " ").trim();
+  const expected = normalize(step.value);
+  assert.ok(expected, "文本断言不能为空");
+  const deadline = Date.now() + 2500;
+  let texts;
+  do {
+    texts = await visible.allInnerTexts();
+    if (texts.some((text) => normalize(text).includes(expected))) return;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  } while (Date.now() < deadline);
+  throw Error("未找到预期可见文本，匹配到 " + texts.length + " 个可见元素");
+}
 async function run(name, width, steps = [], isolation = false) {
   const context = await browser.newContext({
     viewport: { width, height: 800 },
@@ -86,22 +104,12 @@ async function run(name, width, steps = [], isolation = false) {
             await el.press(s.value);
             break;
           case "visible":
-            await el.waitFor({ state: "visible" });
-            break;
           case "hidden":
-            await el.waitFor({ state: "hidden" });
+          case "text":
+            await checkGroup(el, s);
             break;
           case "disabled":
             assert.ok(await el.isDisabled(), "未禁用");
-            break;
-          case "text":
-            await el.filter({ hasText: s.value }).waitFor({ state: "visible" });
-            assert.ok(
-              (await el.innerText())
-                .replace(/\s+/g, " ")
-                .includes(s.value.replace(/\s+/g, " ")),
-              "预期文本在页面上不可见",
-            );
             break;
           case "value":
             assert.equal(await el.inputValue(), s.value);
