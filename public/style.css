@@ -3764,3 +3764,35 @@ body.inApp .liveFeature iframe {
   .progress .stageNow { margin-block: 3px; }
   .taskControls { padding: 6px 12px; }
 }
+.reviewBoard {
+  width: min(100%, 680px);
+  margin: 14px auto;
+  background: #fcfbff;
+  border: 1px solid #e2def6;
+  border-radius: 15px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: #393957;
+  font-size: 13px;
+}
+.reviewBoard > .reviewHeading, .reviewBoard details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  font-weight: 600;
+  color: #454165;
+  cursor: pointer;
+  gap: 6px;
+}
+.reviewBoard > .reviewHeading { cursor: default; color: #6351b9; background: #f1eeff; border-radius: 15px 15px 0 0; }
+.reviewBoard > details { margin: 0; border-top: 1px solid #ebe9f7; }
+.reviewBoard summary::before { content: "›"; transition: transform .15s; }
+.reviewBoard details[open] summary::before { transform: rotate(90deg); }
+.reviewBoard summary span { margin-left: auto; font-size: 12px; color: #706998; font-weight: 500; }
+.reviewBoard .sealed span { color: #08765e; }
+.reviewBoard .contested span, .reviewBoard .decision { color: #a14c0c; }
+.reviewBoard details div { padding: 0 14px 12px 26px; line-height: 1.65; white-space: pre-line; }
+.reviewBoard p { margin: 6px 0 0; color: #565674; }
+.reviewBoard b { color: #6755b6; margin-right: 8px; }
+.reviewHint { font-size: 12px; color: #62548b; }

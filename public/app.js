@@ -70,7 +70,11 @@ const icon = (n) => '<i data-lucide="' + n + '"></i>',
       hour12: false,
     });
 const stepRole = (t, i) =>
-  i === 1 && t.review?.turns % 2 === 0 ? 5 : Math.min(i, 3);
+  i === 1 && t.review?.coordinate
+    ? 0
+    : i === 1 && t.review?.turns % 2 === 0
+      ? 5
+      : Math.min(i, 3);
 const activeRole = (t) => (t.butler_pending ? 4 : stepRole(t, t.at));
 function avatar(i, size = 68) {
   if (i === 5)
@@ -173,11 +177,15 @@ function progressOf(t) {
     ? "开发已完成"
     : phase + "第 " + (completed + 1) + " 步，共 " + total + " 步";
   const current =
-    t.status === "confirming"
-      ? "请确认方案 V" + t.proposal_no + " 后开始拆分"
-      : done
-        ? "全部步骤已完成"
-        : t.steps[index];
+    t.review && t.status === "waiting"
+      ? "请回复剩余争议事项"
+      : t.review?.coordinate
+        ? "总指挥协调争议"
+        : t.status === "confirming"
+          ? "请确认方案 V" + t.proposal_no + " 后开始拆分"
+          : done
+            ? "全部步骤已完成"
+            : t.steps[index];
   const owner = done ? "技术官" : role(t, index);
   const percent = total ? Math.round((100 * completed) / total) : 0;
   return {
@@ -256,7 +264,7 @@ function timeline(t, inline = false) {
  ${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
  ${versionInfo(t)}<div class="stageBox state-${t.status}" role="status">
  <div class="stageTitle"><strong>${p.headline}</strong><span>${p.done ? "100%" : progressLabel(t, t.at)}</span></div>
- ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${t.status === "confirming" ? icon("user-round") + "等待你确认" : avatar(activeRole(t), 24) + "Luna " + p.owner}</div>`}
+ ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${t.status === "confirming" || (t.review && t.status === "waiting") ? icon("user-round") + "等待你确认" : avatar(activeRole(t), 24) + "Luna " + p.owner}</div>`}
  <div class="meter" role="progressbar" aria-label="${p.phase}进度" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.percent}%"></div></div>
  <div class="stageCount">${p.phase}已完成 ${p.completed} / ${p.total} 步${p.done ? "" : " · " + p.percent + "%"}</div>
  </div>
@@ -278,7 +286,7 @@ function progressBrief(t, home = false) {
  ${avatar(p.done ? 3 : activeRole(t), 34)}
  <span class="briefText">${home ? `<strong>${esc(t.title)}</strong>` : ""}
  <span>${p.done ? "开发已完成 · " + p.total + " / " + p.total + " 步" : p.headline + " · " + progressLabel(t, t.at)}</span>
- ${p.done ? "" : `<b>${esc(p.current)}${t.status === "confirming" ? "" : " · Luna " + p.owner}</b>`}</span>
+ ${p.done ? "" : `<b>${esc(p.current)}${t.status === "confirming" || (t.review && t.status === "waiting") ? "" : " · Luna " + p.owner}</b>`}</span>
  <span class="briefLink">查看步骤${icon("chevron-right")}</span></button>`;
 }
 function hasPlan(t) {
@@ -517,6 +525,10 @@ document.addEventListener("click", (e) => {
 });
 
 function composer(t) {
+  if (t?.review && t.status === "waiting")
+    return `<form class="composer">
+<textarea rows="2" maxlength="3500" aria-label="回复争议事项" placeholder="请说明你的业务决定，提交后将重新复核…">${esc(draft)}</textarea>
+<div class="tools"><span class="reviewHint">复核后由你确认开发</span><span class="spacer"></span><button class="send" type="submit" aria-label="提交决定" disabled>${icon("arrow-up")}</button></div></form>`;
   if (hasPlan(t) && ["running", "paused", "pausing"].includes(t.status))
     return `<form class="composer drafting">
     <textarea rows="1" maxlength="3500" aria-label="补充需求草稿" placeholder="记录补充需求，任务结束后可发送…">${esc(draft)}</textarea>
@@ -660,13 +672,45 @@ function activeSpeaker(t) {
   const line =
     t.status === "failed"
       ? "「" + t.steps[t.at] + "」未完成。重试会从这一步继续。"
-      : t.review
-        ? `第 ${t.review.turns + 1} 次评审 · ${agent === 5 ? "正在核对需求与验收条件…" : "正在复核副总指挥的意见…"}`
-        : work[agent];
+      : t.review?.coordinate
+        ? "正在协调尚未解决的争议…"
+        : t.review
+          ? `第 ${t.review.turns + 1} 次评审 · ${agent === 5 ? "正在核对需求与验收条件…" : "正在复核副总指挥的意见…"}`
+          : work[agent];
   return `<div class="message liveAgent" role="status" aria-label="Luna ${roles[agent]}">${speaker(agent)}<div class="bubble">${esc(line)}</div></div>`;
 }
+function reviewBoard(t) {
+  if (!t.board?.length) return "";
+  const locked = t.board.filter((x) => x.locked).length;
+  const entries = t.board.map((x, i) => {
+    const state = x.locked
+      ? x.disputed
+        ? "已采纳"
+        : "已确认"
+      : x.question && t.status === "waiting"
+        ? "待你决定"
+        : x.disputed
+          ? "有争议"
+          : "待确认";
+    const key = t.id + "-" + i;
+    const expanded = $(`[data-clause="${key}"]`)?.open ?? Boolean(x.question);
+    return `<details data-clause="${key}" class="${x.locked ? "sealed" : x.disputed ? "contested" : ""}" ${expanded ? "open" : ""}>
+<summary>${esc(x.dimension)}<span>${state}</span></summary>
+<div>${esc(x.clause)}
+${[
+  ["副指挥", x.deputy],
+  ["副总指挥", x.reviewer],
+  ["总指挥", x.chief],
+]
+  .filter(([, v]) => v)
+  .map(([name, v]) => `<p><b>${name}</b>${esc(v)}</p>`)
+  .join("")}
+${x.question ? `<p class="decision">${esc(x.question)}</p>` : ""}</div></details>`;
+  });
+  return `<section class="reviewBoard" aria-label="逐项评审"><div class="reviewHeading">逐项评审 <span>已锁定 ${locked} / ${entries.length}</span></div>${entries.join("")}</section>`;
+}
 function proposalCard(t, review) {
-  const expanded = $(`[data-proposal="${t.id}"] details`)?.open;
+  const expanded = $(`[data-proposal="${t.id}"] > details`)?.open;
   const moduleName =
     businessModule(t.module_id)?.name ||
     (t.module_unavailable ? "模块不可用" : "暂未关联业务模块");
@@ -676,7 +720,7 @@ function proposalCard(t, review) {
     <div class="proposalModule">${icon("blocks")}${esc(moduleName)}</div>
     <div class="reply">${replyText(t.summary)}</div>
     <div class="reviewed">${avatar(1, 25)}${avatar(5, 25)}副指挥与副总指挥已达成一致</div>
-    <details ${expanded ? "open" : ""}><summary>查看评审过程</summary>${review}</details>
+    ${reviewBoard(t)}<details ${expanded ? "open" : ""}><summary>查看评审过程</summary>${review}</details>
     <div class="proposalActions"><small>确认后将拆分任务并开始开发</small>
       <button class="outline" id="reviseProposal">修改需求</button>
       <button class="primary" data-action="confirm" data-id="${t.id}">${icon("check")}确认并开发</button>
@@ -700,15 +744,18 @@ function chat(t) {
   let messages = pending
     ? rows.slice(0, t.review_start).join("") +
       proposalCard(t, rows.slice(t.review_start).join(""))
-    : rows.join("");
+    : rows.join("") + (t.review ? reviewBoard(t) : "");
   if (t.at >= 2 && t.proposal_no && t.review_start != null) {
     const start = t.review_start;
-    const end = t.chat.findIndex((m, i) => i > start + 1 && m.agent === 0);
+    const end = t.chat.findIndex(
+      (m, i) =>
+        i > start + 1 && m.agent === 0 && m.text.includes("**最终方案**"),
+    );
     if (end > start + 2) {
       const open = $(`[data-discussion="${t.id}"]`)?.open;
       messages =
         rows.slice(0, start).join("") +
-        `<details class="discussion" data-discussion="${t.id}" ${open ? "open" : ""}><summary>${avatar(1, 24)}${avatar(5, 24)}需求整理与双向评审 · ${end - start - 2} 次评审${icon("chevron-down")}</summary>${rows.slice(start, end).join("")}</details>` +
+        `<details class="discussion" data-discussion="${t.id}" ${open ? "open" : ""}><summary>${avatar(1, 24)}${avatar(5, 24)}需求整理与双向评审 · ${t.chat.slice(start + 2, end).filter((m) => [1, 5].includes(m.agent)).length} 次评审${icon("chevron-down")}</summary>${reviewBoard(t)}${rows.slice(start, end).join("")}</details>` +
         rows.slice(end).join("");
     }
   }
@@ -1664,7 +1711,7 @@ document.onclick = (e) => {
     modal(
       (t.at >= 2 ? "最终方案" : "需求草稿") +
         (t.proposal_no && t.at >= 2 ? " · V" + t.proposal_no : ""),
-      '<div class="reply">' + replyText(t.summary) + "</div>",
+      '<div class="reply">' + replyText(t.summary) + "</div>" + reviewBoard(t),
     );
   if (d.step != null) {
     let i = +d.step;

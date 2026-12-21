@@ -50,6 +50,29 @@ try {
   assert.equal(stopped.git.branch, "feature/task-" + paused.id);
   assert.equal(stopped.git.commit, "");
   assert.ok(!stopped.build);
+  await page.click("#threads .fresh");
+  await page.fill(".composer textarea", "isolated-history-question");
+  await page.check("#autoDevelop");
+  await page.click(".send");
+  const input = page.getByLabel("回复争议事项");
+  await input.waitFor();
+  const waiting = await task();
+  assert.equal(waiting.status, "waiting");
+  assert.equal(waiting.git.branch, "");
+  assert.equal(await page.locator(".reviewBoard .sealed").count(), 6);
+  assert.match(await page.innerText(".reviewBoard .contested"), /游客可见/);
+  await input.fill("仅会员");
+  await page.click(".send");
+  await page.waitForSelector(".proposal .sealed");
+  const revised = await task();
+  assert.equal(revised.status, "confirming");
+  assert.match(revised.summary, /仅会员可见/);
+  assert.deepEqual(revised.board.slice(0, 6), waiting.board.slice(0, 6));
+  assert.equal(await page.locator(".proposal .sealed").count(), 7);
+  const decision = page.locator(".proposal .sealed").last();
+  if ((await decision.getAttribute("open")) === null)
+    await decision.locator("summary").click();
+  assert.match(await decision.innerText(), /总指挥/);
   assert.deepEqual(errors, []);
   console.log("Task control smoke OK");
 } finally {

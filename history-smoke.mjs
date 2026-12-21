@@ -60,7 +60,13 @@ const send = async (p, msg, mode = "manual") => {
       400,
     );
     if (mode === "edit") {
-      await card.locator("summary").click();
+      assert.equal(await card.locator(".sealed").count(), 7);
+      await card.getByText("可验收性", { exact: false }).first().click();
+      assert.match(
+        await card.locator(".sealed").last().innerText(),
+        /副总指挥/,
+      );
+      await card.locator(":scope > details > summary").click();
       await card.locator(".message").first().waitFor();
       await card.locator("#reviseProposal").click();
       await p.fill("#proposalChange", "请补充验收条件");
@@ -135,12 +141,12 @@ try {
     await b.locator(".message .speaker").allTextContents(),
     speakers,
   );
-  assert.equal(
+  assert.match(
     await b
       .locator('.message[aria-label="Luna 副指挥"] .bubble')
       .first()
       .innerText(),
-    "测试需求",
+    /测试需求/,
   );
   assert.equal(
     await b.innerText('.message[aria-label="Luna 指挥官"] ol li[value="1"]'),
@@ -151,7 +157,7 @@ try {
     await b.locator(".message.handoff").nth(2).innerText(),
     /最终方案.*页面加载后显示 isolated/s,
   );
-  assert.equal((await list(b))[0].summary, "页面加载后显示 isolated");
+  assert.match((await list(b))[0].summary, /页面加载后显示 isolated/);
   assert.equal(await b.locator(".reply code").count(), 2);
   assert.equal(await b.inputValue("#chatModule"), selected);
   assert.equal(await b.innerText(".linkedModule"), mod);
