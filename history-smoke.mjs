@@ -113,6 +113,9 @@ try {
   assert.deepEqual(await list(b), []);
   const [selected] = await b.selectOption("#chatModule", { label: mod });
   const x = await send(b, "isolated-history-" + suffix);
+  assert.equal(await b.locator(".discussion").getAttribute("open"), null);
+  await b.click(".discussion summary");
+  await b.locator(".discussion .message").first().waitFor();
   const speakers = [
     "总指挥",
     "总指挥",

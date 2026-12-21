@@ -38,6 +38,9 @@ const $ = (s) => document.querySelector(s),
   colors = ["#7854ed", "#3979f3", "#f19031", "#0cad97", "#d35786", "#34788b"],
   statusText = {
     running: "进行中",
+    pausing: "暂停中",
+    paused: "已暂停",
+    terminated: "已终止",
     waiting: "待补充",
     confirming: "待确认",
     failed: "执行失败",
@@ -193,6 +196,7 @@ function progressOf(t) {
 }
 function progressLabel(t, i) {
   if (i < t.at) return "已完成";
+  if (t.status === "terminated") return i === t.at ? "已终止" : "未执行";
   if (i > t.at) return "待执行";
   return t.status === "running"
     ? i >= prepCount
@@ -218,21 +222,46 @@ function stepRows(t, start, end) {
     "</ol>"
   );
 }
-function timeline(t) {
+function taskControls(t) {
+  const running = t.status === "running";
+  if (t.status === "done" || (running && t.at === t.steps.length)) return "";
+  if (t.status === "terminated")
+    return '<div class="taskControls stopped">任务已终止，已保存的进度仍可查看</div>';
+  const control =
+    t.status === "paused"
+      ? '<button data-action="resume">' + icon("play") + "继续</button>"
+      : running || t.status === "pausing"
+        ? '<button data-action="pause" ' +
+          (running ? 'title="完成当前步骤后暂停"' : "disabled") +
+          ">" +
+          icon("pause") +
+          (running ? "暂停" : "暂停中") +
+          "</button>"
+        : "";
+  return `<div class="taskControls">${control}<button class="stopTask">${icon("square")}终止</button></div>`;
+}
+function milestones(t) {
+  if (!t.proposal_no) return "";
+  return `<div class="milestones">${["需求整理", "双向评审", "任务拆分"].map((name) => `<span>${icon("circle-check")}${name}</span>`).join("")}</div>`;
+}
+function timeline(t, inline = false) {
   const linked = businessModule(t.module_id),
     p = progressOf(t);
   const open =
     $(".handoffs")?.open && $(".handoffs")?.dataset.for === String(t.id);
   const preparation = stepRows(t, 0, prepCount);
-  return `<article class="card progress" id="plan"><h2>${icon("list-tree")}任务进度<span class="spacer"></span>${t.summary ? '<button id="summary">' + icon("file-text") + "需求汇总</button>" : ""}<button data-nav="5">全部任务 ${icon("chevron-right")}</button></h2>
+  return `<article class="card progress" id="plan"><h2>${icon("list-tree")}当前任务<span class="spacer"></span><button data-nav="5">全部任务 ${icon("chevron-right")}</button></h2>
  <div class="overview">
+ <div class="taskIdentity"><strong title="${esc(t.title)}">${esc(t.title)}</strong>${t.proposal_no ? `<span>需求 V${t.proposal_no}</span>` : ""}</div>
  ${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
  ${versionInfo(t)}<div class="stageBox state-${t.status}" role="status">
  <div class="stageTitle"><strong>${p.headline}</strong><span>${p.done ? "100%" : progressLabel(t, t.at)}</span></div>
  ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${t.status === "confirming" ? icon("user-round") + "等待你确认" : avatar(activeRole(t), 24) + "Luna " + p.owner}</div>`}
  <div class="meter" role="progressbar" aria-label="${p.phase}进度" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.percent}%"></div></div>
  <div class="stageCount">${p.phase}已完成 ${p.completed} / ${p.total} 步${p.done ? "" : " · " + p.percent + "%"}</div>
- </div></div>
+ </div>
+ ${p.planned ? milestones(t) : ""}
+ </div>
  <div class="scroll">
  ${
    p.planned
@@ -240,7 +269,7 @@ function timeline(t) {
  <details class="handoffs" data-for="${t.id}" ${open ? "open" : ""}><summary>需求准备 <span>3 / 3 已完成</span></summary>${preparation}</details>`
      : `<div class="planLabel">需求准备</div>${preparation}<p class="notPlanned">指挥官完成拆分后，这里会列出开发步骤。</p>`
  }
- </div></article>`;
+ </div>${inline ? "" : taskControls(t)}</article>`;
 }
 function progressBrief(t, home = false) {
   const p = progressOf(t);
@@ -263,7 +292,7 @@ function hasPlan(t) {
 function ongoing() {
   const work = tasks.filter((t) => t.is_task !== false);
   const active = work.filter((t) =>
-    ["running", "confirming"].includes(t.status),
+    ["running", "confirming", "pausing", "paused"].includes(t.status),
   );
   const visible = active.length ? active : work.slice(0, 1);
   if (!visible.length) return "";
@@ -328,7 +357,7 @@ function historyList() {
         return (
           heading +
           `<div class="threadRow ${active && (active.conversation ?? active.id) === (t.conversation ?? t.id) ? "selected" : ""}">
-    <button class="thread" data-task="${t.id}" title="${esc(t.title)}">${t.pinned ? icon("pin") : ""}<span>${esc(t.title)}</span>${t.status === "confirming" ? '<small class="pendingLabel">待确认</small>' : t.status === "running" ? '<i class="runningDot" title="进行中"></i>' : t.status === "failed" ? icon("circle-alert") : ""}</button>
+    <button class="thread" data-task="${t.id}" title="${esc(t.title)}">${t.pinned ? icon("pin") : ""}<span>${esc(t.title)}</span>${["confirming", "paused", "pausing", "terminated"].includes(t.status) ? '<small class="pendingLabel">' + statusText[t.status] + "</small>" : t.status === "running" ? '<i class="runningDot" title="进行中"></i>' : t.status === "failed" ? icon("circle-alert") : ""}</button>
     <button class="threadMore" data-more="${t.id}" aria-label="管理对话 ${esc(t.title)}" aria-haspopup="true" title="更多操作">${icon("ellipsis")}</button></div>`
         );
       })
@@ -488,6 +517,10 @@ document.addEventListener("click", (e) => {
 });
 
 function composer(t) {
+  if (hasPlan(t) && ["running", "paused", "pausing"].includes(t.status))
+    return `<form class="composer drafting">
+    <textarea rows="1" maxlength="3500" aria-label="补充需求草稿" placeholder="记录补充需求，任务结束后可发送…">${esc(draft)}</textarea>
+    <span>${icon("pencil-line")}草稿</span></form>`;
   return `<form class="composer">
  ${upgradeFrom === id ? `<div class="upgradeHint">基于 v${id} 开发同一功能的新版本 <button type="button" id="cancelUpgrade">取消</button></div>` : ""}
  <textarea rows="1" maxlength="3500" aria-label="输入需求" placeholder="${t ? "继续与 Luna 对话…" : "给 Luna 发送消息"}" title="Enter 发送，Shift + Enter 换行">${esc(draft)}</textarea>
@@ -506,7 +539,8 @@ function resizeComposer() {
   if (!field) return;
   field.style.height = "auto";
   field.style.height = field.scrollHeight + "px";
-  $(".composer .send").disabled = busy || !field.value.trim();
+  const send = $(".composer .send");
+  if (send) send.disabled = busy || !field.value.trim();
 }
 // Format assistant messages only. All model-provided strings remain escaped.
 function inlineReply(text) {
@@ -607,6 +641,8 @@ function speaker(agent, size = 34) {
   );
 }
 function activeSpeaker(t) {
+  if (["paused", "pausing", "terminated"].includes(t.status))
+    return `<div class="taskNotice" role="status">${icon(t.status === "terminated" ? "square" : "pause")}${t.status === "paused" ? "进度已保存，继续后将从当前步骤执行。" : t.status === "pausing" ? "正在完成当前步骤，完成后暂停。" : "任务已终止。发送新需求可开启下一项任务。"}</div>`;
   if (!["running", "failed"].includes(t.status)) return "";
   if (!hasPlan(t))
     return t.status === "failed"
@@ -661,21 +697,37 @@ function chat(t) {
  </div>`,
   );
   const pending = t.status === "confirming";
-  const messages = pending
+  let messages = pending
     ? rows.slice(0, t.review_start).join("") +
       proposalCard(t, rows.slice(t.review_start).join(""))
     : rows.join("");
+  if (t.at >= 2 && t.proposal_no && t.review_start != null) {
+    const start = t.review_start;
+    const end = t.chat.findIndex((m, i) => i > start + 1 && m.agent === 0);
+    if (end > start + 2) {
+      const open = $(`[data-discussion="${t.id}"]`)?.open;
+      messages =
+        rows.slice(0, start).join("") +
+        `<details class="discussion" data-discussion="${t.id}" ${open ? "open" : ""}><summary>${avatar(1, 24)}${avatar(5, 24)}需求整理与双向评审 · ${end - start - 2} 次评审${icon("chevron-down")}</summary>${rows.slice(start, end).join("")}</details>` +
+        rows.slice(end).join("");
+    }
+  }
   let bottom;
   if (t.status === "done") {
     const review = can(6) && !t.qa_digest && !t.published;
     bottom =
       `<div class="bar"><button class="outline" data-nav="${review ? 6 : 4}">${review ? "BETA 测试" : "发布平台"}</button><a class="primary" href="/beta/${t.id}" target="_blank" rel="noopener">${icon("play")}预览成果</a></div>` +
       composer(t);
-  } else if (t.status === "running" || pending) bottom = "";
+  } else if (pending || (t.status === "running" && !hasPlan(t))) bottom = "";
   else bottom = composer(t);
-  const inline = matchMedia("(max-width:1000px)").matches;
+  const inline = matchMedia("(max-width:899px)").matches;
+  const plan =
+    t.summary && !pending && hasPlan(t)
+      ? `<button id="summary" class="planLink">${icon("file-text")}${t.at >= 2 ? "查看最终方案" : "查看需求草稿"}${t.proposal_no && t.at >= 2 ? " · V" + t.proposal_no : ""}${icon("chevron-right")}</button>`
+      : "";
+  const controls = inline && hasPlan(t) && progressOpen ? taskControls(t) : "";
   return `<article class="card chat">${header}<div class="messages" role="log">${messages}${activeSpeaker(t)}
- ${t.error ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试</button>' : ""}${hasPlan(t) && inline && progressOpen ? timeline(t) : ""}</div>${progressOpen || !hasPlan(t) ? "" : progressBrief(t)}${bottom}</article>`;
+ ${t.error && t.status === "failed" ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试</button>' : ""}${hasPlan(t) && inline && progressOpen ? timeline(t, true) : ""}</div>${controls ? `<div class="compactControls">${plan}${controls}</div>` : plan}${progressOpen || !hasPlan(t) ? "" : progressBrief(t)}${bottom}</article>`;
 }
 document.addEventListener("click", async (e) => {
   const button = e.target.closest("button");
@@ -1197,7 +1249,7 @@ function render() {
     ),
   );
   const panelVisible =
-    hasPlan(t) && progressOpen && !matchMedia("(max-width:1000px)").matches;
+    hasPlan(t) && progressOpen && !matchMedia("(max-width:899px)").matches;
   $("main").innerHTML =
     (page === 0 || feature
       ? ""
@@ -1416,6 +1468,7 @@ async function action(op, who = id, change) {
       }),
     });
     if (!r.ok) throw Error(await r.text());
+    if (op === "terminate") $("dialog").close();
     if (op === "revise") $("dialog").close();
     if (op === "ask") {
       automatic.delete(who);
@@ -1462,6 +1515,7 @@ document.onkeydown = (e) => {
   }
   if (
     e.target.matches(".chat textarea") &&
+    !e.target.closest(".drafting") &&
     e.key === "Enter" &&
     !e.shiftKey &&
     !e.isComposing
@@ -1472,6 +1526,7 @@ document.onkeydown = (e) => {
 };
 document.onsubmit = (e) => {
   e.preventDefault();
+  if (e.target.matches(".drafting")) return;
   if (draft.trim()) action("ask");
   else toast("请先输入需求");
 };
@@ -1480,6 +1535,15 @@ document.onclick = (e) => {
   if (!b) return;
   const d = b.dataset,
     t = tasks.find((t) => t.id === id);
+  if (b.matches(".stopTask")) {
+    modal(
+      "终止当前任务？",
+      `<p>「${esc(t.title)}」将停止后续执行，已保存的进度和分支会保留。终止后不能继续，已发出的模型请求可能仍会计费。</p><div class="actions"><button class="outline" id="keepTask">取消</button><button class="primary" id="stopNow">确认终止</button></div>`,
+    );
+    $("#keepTask").onclick = () => $("dialog").close();
+    $("#stopNow").onclick = () => action("terminate", t.id, { rev: t.rev });
+    return;
+  }
   if (b.id === "reviseProposal" && t?.status === "confirming") {
     modal(
       "修改需求 · V" + t.proposal_no,
@@ -1597,7 +1661,11 @@ document.onclick = (e) => {
   }
   if (d.action) action(d.action, +(d.id || id));
   if (b.id === "summary")
-    modal("需求汇总", '<div class="reply">' + replyText(t.summary) + "</div>");
+    modal(
+      (t.at >= 2 ? "最终方案" : "需求草稿") +
+        (t.proposal_no && t.at >= 2 ? " · V" + t.proposal_no : ""),
+      '<div class="reply">' + replyText(t.summary) + "</div>",
+    );
   if (d.step != null) {
     let i = +d.step;
     const n = i < prepCount ? i + 1 : i - prepCount + 1;
@@ -1707,6 +1775,6 @@ window.addEventListener("storage", (e) => {
   }
 });
 
-matchMedia("(max-width:1000px)").addEventListener("change", () => {
+matchMedia("(max-width:899px)").addEventListener("change", () => {
   if (page === 0 && me) render();
 });

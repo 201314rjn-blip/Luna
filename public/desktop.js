@@ -556,7 +556,8 @@ function updateBadges(tasks) {
   for (const t of tasks) {
     if (t.is_task === false) continue;
     if (t.logs?.at(-1)?.time > mark) counts[2]++;
-    if (t.status === "running" || t.status === "confirming") counts[5]++;
+    if (["running", "pausing", "paused", "confirming"].includes(t.status))
+      counts[5]++;
     if (t.status !== "done" || !t.build || t.published) continue;
     const v = t.git || {};
     if (v.rejected) continue;
