@@ -25,6 +25,8 @@ mod lookup;
 mod modules;
 mod network;
 mod release;
+mod review;
+use review::Review;
 mod versions;
 use deepseek::model;
 use release::Op;
@@ -69,6 +71,8 @@ struct Task {
     review_start: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review: Option<Review>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    board: Vec<review::Item>,
     logs: Vec<Value>,
     error: String,
     html: String,
@@ -96,18 +100,14 @@ struct Task {
     #[serde(skip)]
     module_context: Option<Value>,
 }
-// Keep the original step numbers so existing plans and in-flight builds remain valid.
-#[derive(Default, Serialize, Deserialize)]
-struct Review {
-    turns: u8,
-    agreed: bool,
-    note: String,
-}
-const REVIEW_LIMIT: u8 = 6;
 impl Task {
     fn model_role(&self) -> usize {
         if self.butler_pending {
             4
+        } else if self.at == 1 && self.review.as_ref().is_some_and(|r| r.coordinate) {
+            0
+        } else if self.at == 1 && self.board.is_empty() {
+            1
         } else if self.at == 1 && self.review.as_ref().is_some_and(|r| r.turns % 2 == 0) {
             5
         } else {
@@ -150,6 +150,7 @@ impl Task {
         self.chat.last_mut().unwrap()["chat_only"] = json!(true);
         self.at = 0;
         self.summary.clear();
+        self.board.clear();
         self.review = None;
         if self.previous.is_none() {
             self.html.clear();
@@ -199,6 +200,7 @@ impl Task {
             self.report(0, "请副指挥根据修改意见更新方案，重新评审后交给用户确认。");
             self.log("用户提出修改，重新评审");
             self.summary.clear();
+            self.board.clear();
             self.auto_develop = false;
         } else {
             self.log(if self.auto_develop {
@@ -288,18 +290,8 @@ impl Task {
                 }
                 self.report(0, "请副指挥梳理需求和验收条件。")
             }
-            1 if self.review.is_some() => {
-                return self.review_reply(reply);
-            }
-            1 => {
-                self.summary = reply.into();
-                self.review_start = self.chat.len();
-                self.report(1, reply);
-                self.log("副指挥已提交需求初稿");
-                self.report(0, "请副总指挥质疑初稿并提出改进，再与副指挥交叉复核。");
-                self.review = Some(Review::default());
-                return Ok(());
-            }
+            1 if !self.board.is_empty() => return self.review_reply(reply),
+            1 => return self.draft(reply),
             2 => {
                 let steps: Vec<String> =
                     serde_json::from_str(reply).map_err(|_| "拆分未返回有效数组")?;
@@ -341,65 +333,6 @@ impl Task {
         }
         Ok(())
     }
-    fn review_reply(&mut self, reply: &str) -> Result<(), String> {
-        let r = self.review.as_ref().unwrap();
-        let turn = r.turns + 1;
-        let agent = self.model_role();
-        let result: Value = serde_json::from_str(reply).map_err(|_| "评审未返回有效 JSON")?;
-        let note = result["reason"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or("缺少评审理由")?;
-        let agree = result["agree"].as_bool().ok_or("缺少评审结论")?;
-        let proposal = result["proposal"].as_str().unwrap_or("").trim();
-        let consensus = agree && r.agreed;
-        if agree {
-            if turn == 1 || (!proposal.is_empty() && proposal != self.summary) {
-                return Err("首次评审须提出改进，修改方案后须重新确认".into());
-            }
-            self.report(
-                agent,
-                &format!("**第 {turn} 次评审 · 同意当前方案**\n{note}"),
-            );
-        } else {
-            if proposal.is_empty() || proposal == self.summary {
-                return Err("提出异议时须提交修订后的完整方案".into());
-            }
-            self.summary = proposal.into();
-            self.report(
-                agent,
-                &format!("**第 {turn} 次评审 · 异议与改进**\n{note}\n\n**修订方案**\n{proposal}"),
-            );
-        }
-        self.log(&format!(
-            "需求评审 {turn} · {}",
-            if agree { "同意" } else { "修订" }
-        ));
-        if consensus {
-            self.review = None;
-            self.proposal_no += 1;
-            self.status = "confirming".into();
-            self.log(&format!("方案 V{} 双方评审通过", self.proposal_no));
-            if self.auto_develop {
-                self.decide_proposal(None)?;
-            }
-            return Ok(());
-        }
-        if turn >= REVIEW_LIMIT {
-            self.status = "waiting".into();
-            self.say(false, &format!("双方尚未达成一致，已暂停拆分。最近的评审意见为“{note}”。\n\n**待确认方案**\n{}\n\n请补充约束或明确希望保留的方案。",self.summary));
-            self.log("评审未达成一致，等待用户补充");
-            self.review = None;
-        } else {
-            self.review = Some(Review {
-                turns: turn,
-                agreed: agree,
-                note: note.into(),
-            });
-        }
-        Ok(())
-    }
     fn prompt(&self) -> String {
         // Keep workflow reports out of the user's conversation with the chief.
         let dialogue = || {
@@ -413,6 +346,7 @@ impl Task {
                 .collect::<Vec<_>>()
         };
         let role = match self.model_role() {
+            _ if self.at == 1 && !self.butler_pending => self.review_prompt(json!(dialogue())),
             4 => format!(
                 "你是 Luna 管家，负责日常聊天、知识问答与方案咨询。结合上下文直接回应最后一条用户消息，使用用户的语言，语气自然亲切。问候简短，咨询先给结论，再按需要解释。只输出给用户的回复正文，不输出 JSON，不播报分工，不催促立项。不声称已创建任务或执行操作。若附有本轮联网资料，依据资料回答，明确地点、当地日期与时间，区分当前天气和预报。没有本轮资料不能声称已查询或猜测实时情况，缺地点时询问城市。对话 {}",
                 json!(dialogue())
@@ -424,29 +358,6 @@ impl Task {
                 clarify：有明确的业务开发或修改请求，但缺少关键信息，只问一个最影响实现的问题。\n\
                 develop：明确要求开发或修改本机网页且信息足够，或用户补全、确认了此前需求。用一两句说明预期效果，不能声称已完成。问候中包含明确需求时按需求处理。\n\
                 拿不准用户是否要求实际开发时选 chat。复杂回复用短段落和列表，保留代码和报错原文。对话 {}",
-                json!(dialogue())
-            ),
-            1 | 5 if self.review.is_some() => {
-                let r = self.review.as_ref().unwrap();
-                let name = if self.model_role() == 5 {
-                    "副总指挥"
-                } else {
-                    "副指挥"
-                };
-                let instruction = if r.turns == 0 {
-                    "首次必须质疑初稿，指出具体漏洞、歧义或验收不足并改进，不能直接同意。"
-                } else {
-                    "独立复核对方的意见，可以反驳并修订，也可以明确同意。没有实质分歧时同意，避免仅为措辞反复修改。"
-                };
-                format!(
-                    "你是 Luna {name}。{instruction}以用户原话为准，检查范围、可行性和可验证性，不擅自增加功能。仅返回 JSON 对象，reason 为简洁的评审意见，agree 为布尔值。存在异议时 agree=false，proposal 必须是改进后的完整中文方案（目标、主要功能、本次不包含、验收条件，标题分别独占一行，未明确排除的范围不臆测，500字内）。同意原样采用当前方案时 agree=true，省略 proposal。对话 {}。当前方案 {}。对方上次意见 {}。",
-                    json!(dialogue()),
-                    self.summary,
-                    r.note
-                )
-            }
-            1 => format!(
-                "你是 Luna 副指挥。根据以下对话整理本轮需求，中文 300 字内。依次使用三个独占一行的标题：目标、主要功能、验收条件。目标用一句话说明；其余两节每项以短横线和空格开头，每行一项。验收条件写明用户做什么、页面出现什么结果。不要添加未确认的功能，不写开场白或交接语。{}",
                 json!(dialogue())
             ),
             2 => format!(
@@ -700,6 +611,9 @@ async fn action(
         return Err(err("任务状态已变化"));
     }
     match a.op.as_str() {
+        "ask" if t.status == "waiting" && t.review.is_some() => t
+            .resolve(a.msg.as_deref().unwrap_or_default())
+            .map_err(err)?,
         "ask"
             if t.status.is_empty()
                 || matches!(
@@ -910,6 +824,7 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
     }
     if !has(0) && !has(5) {
         t.as_object_mut()?.remove("review");
+        t.as_object_mut()?.remove("board");
         if !has(1) && !has(2) && t["status"] != "done" {
             return None;
         }
@@ -1192,30 +1107,19 @@ mod tests {
         assert_eq!(t.chat.len(), 5);
         assert_eq!(t.chat[4]["agent"], 0);
         assert!(!t.prompt().contains("请副指挥梳理"));
-        t.advance("需求").unwrap();
+        t.advance(&review::draft_fixture("需求")).unwrap();
         assert!(t.advance("[]").is_err());
         assert_eq!(t.chat.len(), 7);
-        assert_eq!(t.chat[5]["text"], "需求");
-        let yes = r#"{"agree":true,"reason":"可验收"}"#;
+        assert!(t.summary.contains("需求"));
         assert_eq!(t.model_role(), 5);
-        assert!(t.advance(yes).is_err());
-        t.advance(r#"{"agree":false,"reason":"缺少单位","proposal":"显示秒数"}"#)
-            .unwrap();
-        assert_eq!(t.model_role(), 1);
-        assert!(t.prompt().contains("缺少单位"));
-        t.advance(yes).unwrap();
-        assert_eq!(t.at, 1);
-        t = serde_json::from_value(json!(t)).unwrap();
-        assert_eq!(t.model_role(), 5);
-        t.advance(r#"{"agree":false,"reason":"缺少起点","proposal":"从零开始显示秒数"}"#)
-            .unwrap();
-        t.advance(yes).unwrap();
-        assert_eq!(t.at, 1);
-        assert!(
-            t.advance(r#"{"agree":true,"reason":"可验收","proposal":"其他方案"}"#)
-                .is_err()
-        );
-        t.advance(yes).unwrap();
+        for change in ["显示秒数", "", "从零开始显示秒数", "", ""] {
+            t.advance(&review::checks_fixture(&t, change)).unwrap();
+            if change == "显示秒数" {
+                assert_eq!(t.model_role(), 1);
+                assert!(t.prompt().contains("缺少单位"));
+            }
+            t = serde_json::from_value(json!(t)).unwrap();
+        }
         assert_eq!(t.status, "confirming");
         assert!(t.advance(r#"["提前开发"]"#).is_err());
         assert!(t.git.branch.is_empty());
@@ -1250,11 +1154,9 @@ mod tests {
         t.ask("制作库存页面");
         t.advance(r#"{"intent":"develop","reply":"收到"}"#).unwrap();
         let review = |t: &mut Task| {
-            t.advance("初稿").unwrap();
-            t.advance(r#"{"agree":false,"reason":"补充验收","proposal":"可查库存"}"#)
-                .unwrap();
-            for _ in 0..2 {
-                t.advance(r#"{"agree":true,"reason":"通过"}"#).unwrap();
+            t.advance(&review::draft_fixture("初稿")).unwrap();
+            for change in ["可查库存", "", ""] {
+                t.advance(&review::checks_fixture(t, change)).unwrap();
             }
         };
         let mut auto: Task = serde_json::from_value(json!(t)).unwrap();
@@ -1294,20 +1196,29 @@ mod tests {
         let mut t = Task::default();
         t.ask("制作网页");
         t.advance(r#"{"intent":"develop","reply":"收到"}"#).unwrap();
-        t.advance("初稿").unwrap();
-        for n in 0..REVIEW_LIMIT {
-            t.advance(
-                &json!({"agree":false,"reason":"条件不明确","proposal":format!("方案{n}")})
-                    .to_string(),
-            )
-            .unwrap();
+        t.advance(&review::draft_fixture("初稿")).unwrap();
+        t.auto_develop = true;
+        let full = review::checks_fixture(&t, "");
+        for n in 0..9 {
+            if n == 4 {
+                assert_eq!(t.model_role(), 0);
+            }
+            t.advance(&review::checks_fixture(&t, &format!("方案{n}")))
+                .unwrap();
+            if n == 1 {
+                let snapshot = json!(t);
+                assert!(t.advance(&full).is_err());
+                assert_eq!(snapshot, json!(t));
+            }
         }
         assert_eq!(t.status, "waiting");
-        assert_eq!(t.at, 1);
         assert!(t.git.branch.is_empty());
-        t.ask("按最新方案制作");
+        t.resolve("按最新方案制作").unwrap();
         assert_eq!(t.model_role(), 0);
-        assert!(t.prompt().contains("待确认方案"));
+        for _ in 0..3 {
+            t.advance(&review::checks_fixture(&t, "")).unwrap();
+        }
+        assert_eq!(t.status, "confirming");
     }
     #[test]
     fn follow_up_keeps_context_and_is_unpublished() {

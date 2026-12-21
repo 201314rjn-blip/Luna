@@ -9,7 +9,8 @@ pub fn step_timeout(t: &Task) -> Duration {
 fn payload(t: &Task, model: &str) -> Value {
     // Each developer step returns the whole page, including the previous code.
     let limit = match t.at {
-        0..=2 => 2048,
+        1 => 4096,
+        0 | 2 => 2048,
         _ if t.html.len() > 32 * 1024 => 65536,
         _ => 32768,
     };
@@ -23,7 +24,7 @@ fn payload(t: &Task, model: &str) -> Value {
         "thinking":{"type":"disabled"},
         "max_tokens":limit
     });
-    if t.model_role() == 0 || t.review.is_some() {
+    if t.model_role() == 0 || t.at == 1 {
         body["response_format"] = json!({"type":"json_object"})
     }
     body
@@ -84,6 +85,24 @@ pub async fn model(
             .as_str()
             .is_some_and(|s| s.starts_with("isolated-history-"))
     }) {
+        if t.chat[0]["text"] == "isolated-history-question" && t.review.is_some() {
+            let answered = t
+                .chat
+                .iter()
+                .any(|m| m["user"] == true && m["text"] == "仅会员");
+            let yes = super::review::checks_fixture(t, "");
+            if answered && t.model_role() == 0 {
+                return Ok(super::review::checks_fixture(t, "仅会员可见"));
+            }
+            if !answered && t.model_role() == 5 {
+                let mut ask: Value = serde_json::from_str(&yes).unwrap();
+                let item = ask["checks"].as_array_mut().unwrap().last_mut().unwrap();
+                item["decision"] = json!("询问");
+                item["reason"] = json!("游客可见还是仅会员可见？");
+                return Ok(ask.to_string());
+            }
+            return Ok(yes);
+        }
         if t.chat[0]["text"] == "isolated-history-controls" && matches!(t.model_role(), 2 | 3) {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
@@ -107,12 +126,15 @@ pub async fn model(
                     json!({"intent":"develop","title":t.chat.last().unwrap()["text"],"reply":"收到"}).to_string()
                 }
             },
-            1 | 5 if t.review.is_some() => match t.review.as_ref().unwrap().turns {
-                0 => json!({"agree":false,"reason":"缺少验收条件","proposal":"打开页面能看到测试结果"}).to_string(),
-                1 => json!({"agree":false,"reason":"应明确结果内容","proposal":"页面加载后显示 isolated"}).to_string(),
-                _ => json!({"agree":true,"reason":"目标明确，结果可验证"}).to_string()
-            },
-            1 => "测试需求".into(),
+            1 | 5 if t.review.is_some() => super::review::checks_fixture(
+                t,
+                match t.review.as_ref().unwrap().turns {
+                    0 => "打开页面能看到测试结果",
+                    1 => "页面加载后显示 isolated",
+                    _ => "",
+                },
+            ),
+            1 => super::review::draft_fixture("测试需求"),
             2 => json!(["完成测试"]).to_string(),
             _ => format!(
                 "<html><title>测试功能 {} · 本机离线</title><body>isolated</body></html>",
@@ -208,14 +230,23 @@ mod tests {
             t.at = at;
             let body = payload(&t, "deepseek-v4-pro");
             assert_eq!(body["model"], "deepseek-v4-pro");
-            assert_eq!(body["max_tokens"], if at < 3 { 2048 } else { 32768 });
+            assert_eq!(
+                body["max_tokens"],
+                if at == 1 {
+                    4096
+                } else if at < 3 {
+                    2048
+                } else {
+                    32768
+                }
+            );
             assert!(
                 body["messages"][1]["content"]
                     .as_str()
                     .unwrap()
                     .contains(&format!("Luna {name}"))
             );
-            assert_eq!(body.get("response_format").is_some(), at == 0);
+            assert_eq!(body.get("response_format").is_some(), at <= 1);
         }
     }
     #[test]
