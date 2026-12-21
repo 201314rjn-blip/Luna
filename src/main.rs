@@ -106,7 +106,7 @@ struct Task {
 impl Task {
     fn model_role(&self) -> usize {
         if self.testing() {
-            6
+            self.suite.triage.role.unwrap_or(6)
         } else if self.butler_pending {
             4
         } else if self.at == 1 && self.review.as_ref().is_some_and(|r| r.coordinate) {
@@ -374,7 +374,7 @@ impl Task {
                 self.summary,
                 &self.steps[3..],
                 self.steps[self.at],
-                self.defects(),
+                self.repair_brief(),
                 self.html
             ),
         };
@@ -624,6 +624,9 @@ async fn action(
         return Err(err("任务状态已变化"));
     }
     match a.op.as_str() {
+        "ask" if t.status == "waiting" && t.testing() => t
+            .answer_test(a.msg.as_deref().unwrap_or_default())
+            .map_err(err)?,
         "ask" if t.status == "waiting" && t.review.is_some() => t
             .resolve(a.msg.as_deref().unwrap_or_default())
             .map_err(err)?,
@@ -841,6 +844,13 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
         t.as_object_mut()?.remove("suite");
     }
     if !has(0) && !has(5) {
+        if let Some(triage) = t
+            .pointer_mut("/suite/triage")
+            .and_then(Value::as_object_mut)
+        {
+            triage.remove("answers");
+            triage.remove("brief");
+        }
         t.as_object_mut()?.remove("review");
         t.as_object_mut()?.remove("board");
         if !has(1) && !has(2) && t["status"] != "done" {

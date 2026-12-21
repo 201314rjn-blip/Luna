@@ -88,7 +88,9 @@ const icon = (n) => '<i data-lucide="' + n + '"></i>',
     });
 const stepRole = (t, i) =>
   t.suite?.indices.includes(i)
-    ? 6
+    ? i === t.at
+      ? (t.suite.triage?.role ?? 6)
+      : 6
     : i === 1 && t.review?.coordinate
       ? 0
       : i === 1 && t.review?.turns % 2 === 0
@@ -198,7 +200,7 @@ function progressOf(t) {
     ? "开发已完成"
     : phase + "第 " + (completed + 1) + " 步，共 " + total + " 步";
   const current =
-    t.review && t.status === "waiting"
+    (t.review || t.suite?.triage?.role === 0) && t.status === "waiting"
       ? "请回复剩余争议事项"
       : t.review?.coordinate
         ? "总指挥协调争议"
@@ -285,7 +287,7 @@ function timeline(t, inline = false) {
  ${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
  ${versionInfo(t)}<div class="stageBox state-${t.status}" role="status">
  <div class="stageTitle"><strong>${p.headline}</strong><span>${p.done ? "100%" : progressLabel(t, t.at)}</span></div>
- ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${t.status === "confirming" || (t.review && t.status === "waiting") ? icon("user-round") + "等待你确认" : avatar(activeRole(t), 24) + "Luna " + p.owner}</div>`}
+ ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${t.status === "confirming" || ((t.review || t.suite?.triage?.role === 0) && t.status === "waiting") ? icon("user-round") + "等待你确认" : avatar(activeRole(t), 24) + "Luna " + p.owner}</div>`}
  <div class="meter" role="progressbar" aria-label="${p.phase}进度" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.percent}%"></div></div>
  <div class="stageCount">${p.phase}已完成 ${p.completed} / ${p.total} 步${p.done ? "" : " · " + p.percent + "%"}</div>
  </div>
@@ -307,7 +309,7 @@ function progressBrief(t, home = false) {
  ${avatar(p.done ? 3 : activeRole(t), 34)}
  <span class="briefText">${home ? `<strong>${esc(t.title)}</strong>` : ""}
  <span>${p.done ? "开发已完成 · " + p.total + " / " + p.total + " 步" : p.headline + " · " + progressLabel(t, t.at)}</span>
- ${p.done ? "" : `<b>${esc(p.current)}${t.status === "confirming" || (t.review && t.status === "waiting") ? "" : " · Luna " + p.owner}</b>`}</span>
+ ${p.done ? "" : `<b>${esc(p.current)}${t.status === "confirming" || ((t.review || t.suite?.triage?.role === 0) && t.status === "waiting") ? "" : " · Luna " + p.owner}</b>`}</span>
  <span class="briefLink">查看步骤${icon("chevron-right")}</span></button>`;
 }
 function hasPlan(t) {
@@ -546,6 +548,8 @@ document.addEventListener("click", (e) => {
 });
 
 function composer(t) {
+  if (t?.suite?.triage?.role === 0 && t.status === "waiting")
+    return `<form class="composer"><textarea rows="2" maxlength="3500" aria-label="回复测试争议" placeholder="说明预期结果，交给总指挥继续协调…">${esc(draft)}</textarea><div class="tools"><span class="reviewHint">澄清后继续处理并回归测试</span><span class="spacer"></span><button class="send" type="submit" aria-label="提交说明" disabled>${icon("arrow-up")}</button></div></form>`;
   if (t?.review && t.status === "waiting")
     return `<form class="composer">
 <textarea rows="2" maxlength="3500" aria-label="回复争议事项" placeholder="请说明你的业务决定，提交后将重新复核…">${esc(draft)}</textarea>
@@ -693,21 +697,28 @@ function activeSpeaker(t) {
   const line =
     t.status === "failed"
       ? "「" + t.steps[t.at] + "」未完成。重试会从这一步继续。"
-      : agent === 6
-        ? t.suite.cases.length
-          ? "正在使用 Edge 测试网页并检查数据隔离…"
-          : "正在根据最终方案生成测试用例…"
-        : t.review?.coordinate
-          ? "正在协调尚未解决的争议…"
-          : t.review
-            ? `第 ${t.review.turns + 1} 次评审 · ${agent === 5 ? "正在核对需求与验收条件…" : "正在复核副总指挥的意见…"}`
-            : work[agent];
+      : t.suite?.triage?.role != null
+        ? {
+            0: "正在协调测试争议…",
+            1: "正在复核验收条件与需求歧义…",
+            6: "正在逐项分析失败原因…",
+          }[agent]
+        : agent === 6
+          ? t.suite.cases.length
+            ? "正在使用 Edge 测试网页并检查数据隔离…"
+            : "正在根据最终方案生成测试用例…"
+          : t.review?.coordinate
+            ? "正在协调尚未解决的争议…"
+            : t.review
+              ? `第 ${t.review.turns + 1} 次评审 · ${agent === 5 ? "正在核对需求与验收条件…" : "正在复核副总指挥的意见…"}`
+              : work[agent];
   return `<div class="message liveAgent" role="status" aria-label="Luna ${roles[agent]}">${speaker(agent)}<div class="bubble">${esc(line)}</div></div>`;
 }
 function testReport(t) {
   const suite = t.suite;
-  if (!suite?.reports.length) return "";
+  if (!suite?.reports.length && !suite?.triage?.events?.length) return "";
   return `<section class="reviewBoard" aria-label="测试报告"><div class="reviewHeading">Luna 测试官 · 测试报告<span>${suite.cases.length} 条用例</span></div>
+${suite.triage?.events?.length ? `<details class="diagnoses" ${t.status === "waiting" ? "open" : ""}><summary>失败分析与处理记录<span>${suite.triage.events.length} 条</span></summary><div>${suite.triage.events.map((e) => `<p><b>${e.round ? "第 " + e.round + " 轮" : "环境检查"} · ${roles[e.agent]}</b>${esc(e.detail)}</p>`).join("")}</div></details>` : ""}
 ${suite.reports
   .map((r, i) => {
     const passed = r.results.filter((x) => x.ok).length;
