@@ -39,6 +39,7 @@ const $ = (s) => document.querySelector(s),
   statusText = {
     running: "进行中",
     waiting: "待补充",
+    confirming: "待确认",
     failed: "执行失败",
     done: "已完成",
   };
@@ -104,6 +105,7 @@ function team(t) {
 }
 const role = (t, i) => roles[stepRole(t, i)];
 const moduleDrafts = new Map();
+const automatic = new Set();
 function businessModule(moduleId) {
   return me.modules.find((m) => m.kind === "business" && m.id === moduleId);
 }
@@ -167,7 +169,12 @@ function progressOf(t) {
   const headline = done
     ? "开发已完成"
     : phase + "第 " + (completed + 1) + " 步，共 " + total + " 步";
-  const current = done ? "全部步骤已完成" : t.steps[index];
+  const current =
+    t.status === "confirming"
+      ? "请确认方案 V" + t.proposal_no + " 后开始拆分"
+      : done
+        ? "全部步骤已完成"
+        : t.steps[index];
   const owner = done ? "技术官" : role(t, index);
   const percent = total ? Math.round((100 * completed) / total) : 0;
   return {
@@ -222,7 +229,7 @@ function timeline(t) {
  ${linked ? `<div class="linkedModule">${icon("blocks")}${esc(linked.name)}</div>` : ""}
  ${versionInfo(t)}<div class="stageBox state-${t.status}" role="status">
  <div class="stageTitle"><strong>${p.headline}</strong><span>${p.done ? "100%" : progressLabel(t, t.at)}</span></div>
- ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${avatar(activeRole(t), 24)}Luna ${p.owner}</div>`}
+ ${p.done ? "" : `<div class="stageNow">${esc(p.current)}</div><div class="stageOwner">${t.status === "confirming" ? icon("user-round") + "等待你确认" : avatar(activeRole(t), 24) + "Luna " + p.owner}</div>`}
  <div class="meter" role="progressbar" aria-label="${p.phase}进度" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.percent}%"></div></div>
  <div class="stageCount">${p.phase}已完成 ${p.completed} / ${p.total} 步${p.done ? "" : " · " + p.percent + "%"}</div>
  </div></div>
@@ -242,7 +249,7 @@ function progressBrief(t, home = false) {
  ${avatar(p.done ? 3 : activeRole(t), 34)}
  <span class="briefText">${home ? `<strong>${esc(t.title)}</strong>` : ""}
  <span>${p.done ? "开发已完成 · " + p.total + " / " + p.total + " 步" : p.headline + " · " + progressLabel(t, t.at)}</span>
- ${p.done ? "" : `<b>${esc(p.current)} · Luna ${p.owner}</b>`}</span>
+ ${p.done ? "" : `<b>${esc(p.current)}${t.status === "confirming" ? "" : " · Luna " + p.owner}</b>`}</span>
  <span class="briefLink">查看步骤${icon("chevron-right")}</span></button>`;
 }
 function hasPlan(t) {
@@ -255,7 +262,9 @@ function hasPlan(t) {
 }
 function ongoing() {
   const work = tasks.filter((t) => t.is_task !== false);
-  const active = work.filter((t) => t.status === "running");
+  const active = work.filter((t) =>
+    ["running", "confirming"].includes(t.status),
+  );
   const visible = active.length ? active : work.slice(0, 1);
   if (!visible.length) return "";
   return `<div class="lastPlans"><div>${active.length ? "正在进行" : "最近任务"}</div>${visible.map((t) => progressBrief(t, true)).join("")}</div>`;
@@ -273,7 +282,7 @@ function switchThread(next) {
   historyQuery = "";
   progressOpen = true;
   navigate(0);
-  if ($(".messages") && !$(".messages .progress"))
+  if ($(".messages") && !$(".messages .progress, .messages .proposal"))
     $(".messages").scrollTop = $(".messages").scrollHeight;
   if (!next) $(".composer textarea")?.focus();
 }
@@ -319,7 +328,7 @@ function historyList() {
         return (
           heading +
           `<div class="threadRow ${active && (active.conversation ?? active.id) === (t.conversation ?? t.id) ? "selected" : ""}">
-    <button class="thread" data-task="${t.id}" title="${esc(t.title)}">${t.pinned ? icon("pin") : ""}<span>${esc(t.title)}</span>${t.status === "running" ? '<i class="runningDot" title="进行中"></i>' : t.status === "failed" ? icon("circle-alert") : ""}</button>
+    <button class="thread" data-task="${t.id}" title="${esc(t.title)}">${t.pinned ? icon("pin") : ""}<span>${esc(t.title)}</span>${t.status === "confirming" ? '<small class="pendingLabel">待确认</small>' : t.status === "running" ? '<i class="runningDot" title="进行中"></i>' : t.status === "failed" ? icon("circle-alert") : ""}</button>
     <button class="threadMore" data-more="${t.id}" aria-label="管理对话 ${esc(t.title)}" aria-haspopup="true" title="更多操作">${icon("ellipsis")}</button></div>`
         );
       })
@@ -482,6 +491,7 @@ function composer(t) {
   return `<form class="composer">
  ${upgradeFrom === id ? `<div class="upgradeHint">基于 v${id} 开发同一功能的新版本 <button type="button" id="cancelUpgrade">取消</button></div>` : ""}
  <textarea rows="1" maxlength="3500" aria-label="输入需求" placeholder="${t ? "继续与 Luna 对话…" : "给 Luna 发送消息"}" title="Enter 发送，Shift + Enter 换行">${esc(draft)}</textarea>
+ <label class="autoDevelop"><input type="checkbox" id="autoDevelop" ${automatic.has(id) ? "checked" : ""}>本次评审通过后自动开发</label>
  <div class="tools">
  ${modulePicker(t)}
  <button class="add" type="button" title="插入模板" aria-label="插入模板" aria-expanded="false" aria-controls="templates">${icon("plus")}</button>
@@ -556,7 +566,7 @@ function replyText(text) {
       line.match(/^#{1,6}\s+(.+)$/) ||
       line.match(/^\*\*([^*]+)\*\*$/) ||
       line.match(
-        /^(目标|需求目标|主要功能|功能清单|验收条件|验收标准|开发步骤)[：:]?$/,
+        /^(目标|需求目标|主要功能|功能清单|本次不包含|验收条件|验收标准|开发步骤)[：:]?$/,
       );
     blocks.push(
       title
@@ -619,28 +629,49 @@ function activeSpeaker(t) {
         : work[agent];
   return `<div class="message liveAgent" role="status" aria-label="Luna ${roles[agent]}">${speaker(agent)}<div class="bubble">${esc(line)}</div></div>`;
 }
+function proposalCard(t, review) {
+  const expanded = $(`[data-proposal="${t.id}"] details`)?.open;
+  const moduleName =
+    businessModule(t.module_id)?.name ||
+    (t.module_unavailable ? "模块不可用" : "暂未关联业务模块");
+  return `<section class="proposal" aria-label="需求确认" data-proposal="${t.id}">
+    <div class="proposalTop">${icon("clipboard-check")}需求确认 <span>V${t.proposal_no}</span><small>待确认</small></div>
+    <h3>${esc(t.title)}</h3>
+    <div class="proposalModule">${icon("blocks")}${esc(moduleName)}</div>
+    <div class="reply">${replyText(t.summary)}</div>
+    <div class="reviewed">${avatar(1, 25)}${avatar(5, 25)}副指挥与副总指挥已达成一致</div>
+    <details ${expanded ? "open" : ""}><summary>查看评审过程</summary>${review}</details>
+    <div class="proposalActions"><small>确认后将拆分任务并开始开发</small>
+      <button class="outline" id="reviseProposal">修改需求</button>
+      <button class="primary" data-action="confirm" data-id="${t.id}">${icon("check")}确认并开发</button>
+    </div>
+  </section>`;
+}
 function chat(t) {
   const header = threadHeader(t);
   if (!t)
     return `<article class="card chat">${header}<div class="startChat"><div class="welcome"><h3>你好，我是 Luna</h3><p>今天想和团队一起做点什么？</p></div>${composer()}${ongoing()}</div></article>`;
-  const messages = t.chat
-    .map(
-      (
-        m,
-        i,
-      ) => `<div class="message ${m.user ? "mine" : m.agent === 0 ? "handoff" : ""}" aria-label="${m.user ? "我" : "Luna " + roles[m.agent ?? 0]}">
+  const rows = t.chat.map(
+    (
+      m,
+      i,
+    ) => `<div class="message ${m.user ? "mine" : m.agent === 0 ? "handoff" : ""}" aria-label="${m.user ? "我" : "Luna " + roles[m.agent ?? 0]}">
  ${m.user ? "" : speaker(m.agent ?? 0, m.agent === 0 ? 24 : 34)}<div class="bubble${m.user ? "" : " reply"}">${m.user ? esc(m.text) : replyText(m.text) + lookupSources(m)}</div>
  <div class="options"><button type="button" data-copy="${i}" aria-label="复制消息" title="复制消息">${icon("copy")}</button><time>${time(m.time)}</time></div>
  </div>`,
-    )
-    .join("");
+  );
+  const pending = t.status === "confirming";
+  const messages = pending
+    ? rows.slice(0, t.review_start).join("") +
+      proposalCard(t, rows.slice(t.review_start).join(""))
+    : rows.join("");
   let bottom;
   if (t.status === "done") {
     const review = can(6) && !t.qa_digest && !t.published;
     bottom =
       `<div class="bar"><button class="outline" data-nav="${review ? 6 : 4}">${review ? "BETA 测试" : "发布平台"}</button><a class="primary" href="/beta/${t.id}" target="_blank" rel="noopener">${icon("play")}预览成果</a></div>` +
       composer(t);
-  } else if (t.status === "running") bottom = "";
+  } else if (t.status === "running" || pending) bottom = "";
   else bottom = composer(t);
   const inline = matchMedia("(max-width:1000px)").matches;
   return `<article class="card chat">${header}<div class="messages" role="log">${messages}${activeSpeaker(t)}
@@ -1111,6 +1142,9 @@ function businessPage(m, active) {
 function render() {
   const t = tasks.find((x) => x.id === id),
     old = $(".messages"),
+    proposalScroll = old?.querySelector(`[data-proposal="${id}"]`)
+      ? old.scrollTop
+      : null,
     scroll =
       old && old.scrollHeight - old.scrollTop - old.clientHeight > 30
         ? old.scrollTop
@@ -1202,7 +1236,10 @@ function render() {
   if ($(".messages"))
     $(".messages").scrollTop = scroll ?? $(".messages").scrollHeight;
   const inlinePlan = $(".messages .progress");
-  if (inlinePlan) {
+  if ($(".messages .proposal")) {
+    if (proposalScroll !== null) $(".messages").scrollTop = proposalScroll;
+    else $(".messages .proposal").scrollIntoView({ block: "start" });
+  } else if (inlinePlan) {
     const messages = $(".messages");
     const live = $(".messages .liveAgent");
     const anchor =
@@ -1337,7 +1374,7 @@ async function refresh(force = false) {
     if (page >= 0 && page !== 3 && page < 7) render();
   }
 }
-async function action(op, who = id) {
+async function action(op, who = id, change) {
   if (busy) return;
   busy = true;
   const publish =
@@ -1369,16 +1406,19 @@ async function action(op, who = id) {
           ? tasks.find((t) => t.id === who)?.live_pin
           : undefined,
         new_version: op === "ask" && upgradeFrom === who,
-        msg: draft,
+        msg: change?.text ?? draft,
+        auto_develop: op === "ask" ? automatic.has(who) : undefined,
         module_id:
           op === "ask"
             ? Number($("#chatModule")?.value) || null
             : Number(target?.value) || undefined,
-        rev: tasks.find((t) => t.id === who)?.rev || 0,
+        rev: change?.rev ?? tasks.find((t) => t.id === who)?.rev ?? 0,
       }),
     });
     if (!r.ok) throw Error(await r.text());
+    if (op === "revise") $("dialog").close();
     if (op === "ask") {
+      automatic.delete(who);
       upgradeFrom = null;
       const next = await r.json();
       drafts.delete(who);
@@ -1405,6 +1445,10 @@ async function action(op, who = id) {
   }
 }
 document.oninput = (e) => {
+  if (e.target.id === "autoDevelop") {
+    if (e.target.checked) automatic.add(id);
+    else automatic.delete(id);
+  }
   if (e.target.matches(".chat textarea")) {
     draft = e.target.value;
     resizeComposer();
@@ -1436,6 +1480,22 @@ document.onclick = (e) => {
   if (!b) return;
   const d = b.dataset,
     t = tasks.find((t) => t.id === id);
+  if (b.id === "reviseProposal" && t?.status === "confirming") {
+    modal(
+      "修改需求 · V" + t.proposal_no,
+      `<p>说明需要调整的内容。团队会重新评审，再交给你确认。</p>
+      <textarea id="proposalChange" rows="5" maxlength="3500" aria-label="修改意见" placeholder="例如，库存不足时请保留所有输入，并标出缺少的数量。"></textarea>
+      <div class="actions"><button class="outline" id="cancelChange">取消</button><button class="primary" id="submitChange" disabled>提交重新评审</button></div>`,
+    );
+    const field = $("#proposalChange"),
+      submit = $("#submitChange");
+    field.oninput = () => (submit.disabled = !field.value.trim());
+    $("#cancelChange").onclick = () => $("dialog").close();
+    submit.onclick = () =>
+      action("revise", t.id, { rev: t.rev, text: field.value.trim() });
+    field.focus();
+    return;
+  }
   if (desk && d.nav != null && +d.nav !== page && can(+d.nav)) {
     desk.open(+d.nav, { feature: d.feature, locate: d.locate });
     return;
