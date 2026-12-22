@@ -72,7 +72,7 @@ async fn plan(db: &Client, t: &Task) -> Result<Vec<Case>, String> {
         return parse(&json!({"cases":cases}).to_string(), n);
     }
     let prompt = format!(
-        r#"你是 Luna 测试官。只输出 JSON {{"cases":[{{"name":"具体操作和预期","kind":"功能","covers":[1],"steps":[{{"op":"text","selector":".result","value":"预期"}}]}}]}}。从最终需求独立推导预期，逐条检查所有功能及验收点，代码仅用于找定位器，缺失功能也写出会失败的断言。从可观察的状态变化验证结果，不能只断言按钮存在、整页含关键词或隐藏了从未出现的元素。先验证操作前提，再验证结果。需求中的示例值不等于固定答案。covers 只写断言实际验证的条款序号，必须完整覆盖 1 到 {n}。3 至 18 个用例，kind 必须包含功能、异常、边界。仅对实际要求的行为检查可见性、错误输入与临界值；纯展示页验证内容和不应出现的状态，不虚构输入控件或业务规则。默认桌面环境。确需特定环境时，用例名必须以以下前缀之一加中文冒号开头：移动视口、极矮横幅视口、减少动画偏好、禁用 JavaScript、requestAnimationFrame 不可用。不要声称模拟其他环境。text 不包含 aria-label 等属性内容。每例从全新网页开始，最多14步，selector 使用源码中实际存在的稳定 CSS，操作必须唯一定位，不要猜测 ID。文本、visible 至少一个可见匹配，hidden 所有匹配均不可见。严格确认内容在目标区域内，多值属性按词匹配。press 自带聚焦，测试键盘切换时先断言初始状态，不能用 click 聚焦造成重复触发。使用确定的合成输入，禁止使用真实个人资料或外部依赖。操作 click、fill、press（仅 Enter/Escape/Tab/ArrowDown/ArrowUp）、select，末步必须断言 visible、hidden、disabled、text（包含可见文本）、value（输入值相等）。每步只写 op、selector、value。value 一律使用 JSON 字符串，数字也要加双引号；click、visible、hidden、disabled 的 value 用空字符串。CSS 属性优先使用单引号避免 JSON 转义错误。covers 为整数数组，从 1 编号。避免重复步骤，优先生成简短、完整的测试计划，禁止在 JSON 前后添加说明。"#,
+        r#"你是 Luna 测试官。只输出 JSON {{"cases":[{{"name":"具体操作和预期","kind":"功能","covers":[1],"steps":[{{"op":"text","selector":".result","value":"预期"}}]}}]}}。从最终需求独立推导预期，逐条检查所有功能及验收点，代码仅用于找定位器，缺失功能也写出会失败的断言。从可观察的状态变化验证结果，不能只断言按钮存在、整页含关键词或隐藏了从未出现的元素。先验证操作前提，再验证结果。需求中的示例值不等于固定答案。covers 只写断言实际验证的条款序号，必须完整覆盖 1 到 {n}。3 至 18 个用例，kind 必须包含功能、异常、边界。仅对实际要求的行为检查可见性、错误输入与临界值；纯展示页验证内容和不应出现的状态，不虚构输入控件或业务规则。默认桌面环境。确需特定环境时，用例名必须以以下前缀之一加中文冒号开头：移动视口、极矮横幅视口、减少动画偏好、禁用 JavaScript、requestAnimationFrame 不可用。不要声称模拟其他环境。text 不包含 aria-label 等属性内容。检查标签时用 visible 配合 [aria-label='名称']，正文须另行验证。降级场景中必须保留的内容用 visible，hidden 仅用于明确应消失的对象。逐条核对用例标题与断言方向。每例从全新网页开始，最多14步，selector 使用源码中实际存在的稳定 CSS，操作必须唯一定位，不要猜测 ID。文本、visible 至少一个可见匹配，hidden 所有匹配均不可见。严格确认内容在目标区域内，多值属性按词匹配。press 自带聚焦，测试键盘切换时先断言初始状态，不能用 click 聚焦造成重复触发。使用确定的合成输入，禁止使用真实个人资料或外部依赖。操作 click、fill、press（仅 Enter/Escape/Tab/ArrowDown/ArrowUp）、select，末步必须断言 visible、hidden、disabled、text（包含可见文本）、value（输入值相等）。每步只写 op、selector、value。value 一律使用 JSON 字符串，数字也要加双引号；click、visible、hidden、disabled 的 value 用空字符串。CSS 属性优先使用单引号避免 JSON 转义错误。covers 为整数数组，从 1 编号。避免重复步骤，优先生成简短、完整的测试计划，禁止在 JSON 前后添加说明。"#,
     );
     let clauses = json!(t.board)
         .as_array()
@@ -90,13 +90,15 @@ async fn plan(db: &Client, t: &Task) -> Result<Vec<Case>, String> {
         .select(&controls)
         .next()
         .is_some();
-    checked_plan(db, body, n, interactive).await
+    checked_plan(db, body, n, interactive, &t.html, &t.summary).await
 }
 async fn checked_plan(
     db: &Client,
     body: Value,
     n: usize,
     interactive: bool,
+    html: &str,
+    summary: &str,
 ) -> Result<Vec<Case>, String> {
     fn feedback(reason: &str, invalid: bool) -> Option<String> {
         let hint = if invalid {
@@ -112,6 +114,7 @@ async fn checked_plan(
     }
     agents::call_decoded(db, 6, body, None, Some(feedback), |text| {
         let cases = parse(&text, n)?;
+        plan::check_labels(&cases, html, summary)?;
         if interactive
             && !cases
                 .iter()
@@ -349,9 +352,11 @@ mod tests {
             c["steps"] = json!([{"op":"click","selector":"button","value":null},{"op":"text","selector":"output","value":42}]);
         }
         let body = json!({"messages":deepseek::messages("测试",json!({})),"_mock":{"primary":"reply:{\"cases\":[","backup":format!("reply:{valid}")}});
-        let cases = checked_plan(&db, body.clone(), 7, true).await.unwrap();
+        let cases = checked_plan(&db, body.clone(), 7, true, "", "")
+            .await
+            .unwrap();
         assert!(
-            checked_plan(&db, body, 7, true)
+            checked_plan(&db, body, 7, true, "", "")
                 .await
                 .err()
                 .unwrap()

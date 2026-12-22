@@ -11,6 +11,58 @@ struct RawCase {
     steps: Vec<Value>,
 }
 
+// Ask the planner to reconsider a label-only expectation. Never convert an
+// explicit copy requirement or an interaction result into a weaker assertion.
+pub(super) fn label_only(doc: &scraper::Html, step: &ActionStep, summary: &str) -> bool {
+    if step.op != "text" || summary.contains(step.value.trim()) {
+        return false;
+    }
+    let Ok(selector) = scraper::Selector::parse(&step.selector) else {
+        return false;
+    };
+    let mut elements = doc.select(&selector);
+    let Some(el) = elements.next() else {
+        return false;
+    };
+    elements.next().is_none()
+        && el.value().attr("aria-label") == Some(step.value.as_str())
+        && !el.text().collect::<String>().contains(step.value.trim())
+}
+
+pub(super) fn check_labels(cases: &[Case], html: &str, summary: &str) -> Result<(), String> {
+    let doc = scraper::Html::parse_document(html);
+    for (index, case) in cases.iter().enumerate() {
+        for step in &case.steps {
+            if matches!(step.op.as_str(), "click" | "fill" | "press" | "select") {
+                break;
+            }
+            if label_only(&doc, step, summary) {
+                return Err(format!(
+                    "第 {} 条把 aria-label 当成可见正文。按需求分别核对标签和可见内容，检查所有同类断言及降级时应保留的内容。",
+                    index + 1
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn distinguish_labels_from_visible_copy() {
+    let cases:Vec<Case>=serde_json::from_value(json!([{"kind":"功能","name":"首屏","covers":[1],"steps":[{"op":"text","selector":"section","value":"展示区域"}]}])).unwrap();
+    let label = r#"<section aria-label="展示区域">欢迎</section>"#;
+    assert!(check_labels(&cases, label, "展示欢迎语").is_err());
+    assert!(check_labels(&cases, label, "正文显示展示区域").is_ok());
+    assert!(
+        check_labels(
+            &cases,
+            r#"<section aria-label="展示区域">展示区域</section>"#,
+            ""
+        )
+        .is_ok()
+    );
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawStep {
