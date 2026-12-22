@@ -36,7 +36,7 @@ async function run(name, width, steps = [], isolation = false) {
       height: profile === "极矮横幅视口" ? 360 : 800,
     },
     reducedMotion: profile === "减少动画偏好" ? "reduce" : "no-preference",
-    javaScriptEnabled: !/^(禁用\s*JavaScript|脚本初始化失败)$/i.test(profile),
+    javaScriptEnabled: !/^禁用\s*JavaScript$/i.test(profile),
     serviceWorkers: "block",
     acceptDownloads: false,
   });
@@ -52,7 +52,19 @@ async function run(name, width, steps = [], isolation = false) {
       fault = "意外打开窗口";
       p.close().catch(() => {});
     });
-    page.on("pageerror", (e) => (fault = e.message.slice(0, 200)));
+
+    // Simulate an early initialization exception while the browser still supports JS.
+    // Inject only a fixed error into a single executable inline script.
+    const initFailure = profile === "脚本初始化失败";
+    const source = initFailure
+      ? html.replace(/<script\s*>/i, (tag) => tag + 'throw new Error("LUNA_INIT_FAILURE");\n')
+      : html;
+    if (initFailure) assert.notEqual(source, html, "未找到可注入故障的内联脚本");
+    let injected = false;
+    page.on("pageerror", (e) => {
+      if (initFailure && !injected && e.message === "LUNA_INIT_FAILURE") injected = true;
+      else fault = e.message.slice(0, 200);
+    });
     let loaded = false;
     await context.route("**/*", (route) => {
       if (
@@ -64,7 +76,7 @@ async function run(name, width, steps = [], isolation = false) {
         return route.fulfill({
           contentType: "text/html; charset=utf-8",
           headers: { "Content-Security-Policy": csp },
-          body: html,
+          body: source,
         });
       }
       fault = "尝试访问外部资源或导航";
@@ -146,6 +158,7 @@ async function run(name, width, steps = [], isolation = false) {
     }
     await page.waitForTimeout(100);
     if (fault) throw Error(fault);
+    if (initFailure) assert.ok(injected, "初始化故障未触发");
     assert.equal(page.url(), url);
     results.push({ name, ok: true });
   } catch (e) {

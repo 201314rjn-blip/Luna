@@ -151,7 +151,7 @@ impl Task {
             String::new()
         };
         let prompt = format!(
-            r##"你是 Luna {role}。严格只输出 JSON {{"issues":[{{"id":3,"kind":"定位失效","reason":"证据及处理建议","step":1,"selector":"#new"}}]}}。逐条返回所有失败 id，保持原编号。kind 只能是 功能缺陷、用例错误、定位失效、环境异常、需求歧义、无法判断。只有原需求没有说明且不同选择会改变业务行为或范围才算需求歧义。技术实现和测试方法的分歧不算需求歧义。禁止根据源码降低验收标准，页面缺少所需功能应判功能缺陷，不得用其他区域的内容凑通过。定位失效时 step 为用例中从1起的步骤号，selector 必须是等价、稳定、唯一的现存 CSS 控件或文本容器。用例错误时 step 指误操作的序号，可自动删除键盘激活前多余的同控件点击或连续重复的点击，其他情况交总指挥。脚本异常和溢出属于页面问题；单纯超时不等于环境故障。reason 简述预期、观测、判断依据和建议；证据不足选无法判断，不猜测原因。非定位问题 selector 留空，不涉及操作时 step 为 0。不要重复已经失败且无新证据的修复。{question_rules}"##,
+            r##"你是 Luna {role}。严格只输出 JSON {{"issues":[{{"id":3,"kind":"定位失效","reason":"证据及处理建议","step":1,"selector":"#new"}}]}}。逐条返回所有失败 id，保持原编号。kind 只能是 功能缺陷、用例错误、定位失效、环境异常、需求歧义、无法判断。只有原需求没有说明且不同选择会改变业务行为或范围才算需求歧义。技术实现和测试方法的分歧不算需求歧义。禁止根据源码降低验收标准，页面缺少所需功能应判功能缺陷，不得用其他区域的内容凑通过。定位失效时 step 为用例中从1起的步骤号，selector 必须是等价、稳定、唯一的现存 CSS 控件或文本容器。把 aria-label 当可见正文且需求未要求该文案时归为用例错误，step 指向该断言。用例错误时 step 指误操作的序号，可自动删除键盘激活前多余的同控件点击或连续重复的点击，其他情况交总指挥。脚本异常和溢出属于页面问题；单纯超时不等于环境故障。reason 简述预期、观测、判断依据和建议；证据不足选无法判断，不猜测原因。非定位问题 selector 留空，不涉及操作时 step 为 0。不要重复已经失败且无新证据的修复。{question_rules}"##,
         );
         let data = json!({"需求":self.summary,"失败":failed,"历次诊断":self.suite.triage.events,"用户澄清":self.suite.triage.answers,"页面":self.html});
         agents::authorize(
@@ -190,6 +190,7 @@ impl Task {
         let mut cases = self.suite.cases.clone();
         let question = a.user_question.as_deref().and_then(review::plain_question);
         let mut consult = false;
+        let mut test_error = false;
         let mut notes = vec![];
         let mut bugs = vec![];
         let (mut unclear, mut unknown, mut env, mut changed) = (false, false, false, false);
@@ -211,12 +212,19 @@ impl Task {
                 "无法判断" => unknown = true,
                 "定位失效" | "用例错误" => {
                     let case = i.id.checked_sub(3).and_then(|index| cases.get_mut(index));
-                    if agent == 6 && case.is_some_and(|c| repair(c, &i, &self.html)) {
+                    if agent == 6 && case.is_some_and(|c| repair(c, &i, &self.html, &self.summary))
+                    {
                         changed = true;
                         note.push_str(&format!(
                             "（第 {} 步 {}）",
                             i.step,
-                            if i.kind == "定位失效" {
+                            if cases[i.id - 3]
+                                .steps
+                                .get(i.step.saturating_sub(1))
+                                .is_some_and(|s| s.op == "visible")
+                            {
+                                "验证可见元素的 aria-label"
+                            } else if i.kind == "定位失效" {
                                 i.selector.as_str()
                             } else {
                                 "移除重复激活"
@@ -227,7 +235,7 @@ impl Task {
                     {
                         consult = true;
                     } else {
-                        unknown = true;
+                        test_error = true;
                         note.push_str("（无法安全自动修订）");
                     }
                 }
@@ -253,7 +261,7 @@ impl Task {
             self.trace(agent, format!("{diagnosis}\n请测试官复核"));
             self.suite.triage.recheck_round = round;
             self.suite.triage.role = Some(6);
-        } else if (unclear || unknown) && agent != 0 {
+        } else if (unclear || unknown || test_error) && agent != 0 {
             self.trace(agent, format!("{diagnosis}\n交总指挥协调。"));
             self.suite.triage.role = Some(0);
         } else if unclear && let Some(q) = question {
@@ -264,6 +272,15 @@ impl Task {
             self.suite.triage.role = None;
             self.recover_browser("测试运行环境异常")?;
         } else {
+            // A rejected test edit is not evidence of a product defect.
+            if test_error && bugs.is_empty() && !unknown && !unclear {
+                self.trace(
+                    agent,
+                    format!("{diagnosis}\n测试依据需要复核，保留原断言，未修改网页。"),
+                );
+                self.suite.triage.role = Some(6);
+                return Err("测试标准仍有冲突，已暂停检查并阻止发布。".into());
+            }
             if unknown || unclear {
                 bugs.push(format!("总指挥协调：按原需求复现以下问题，保留验收标准，只修复实际缺陷，不为测试硬编码。修复后交测试官完整回归。\n{diagnosis}"));
             }
@@ -308,13 +325,34 @@ impl Task {
     }
 }
 // Keep every assertion and expected value. Do not retarget absence checks.
-fn repair(c: &mut Case, i: &Issue, html: &str) -> bool {
+fn repair(c: &mut Case, i: &Issue, html: &str, summary: &str) -> bool {
     let Some(k) = i.step.checked_sub(1) else {
         return false;
     };
     let Some(s) = c.steps.get(k) else {
         return false;
     };
+    // Keep both the target and the exact label. Explicit text requirements
+    // and post-interaction results cannot be replaced with attribute checks.
+    if s.op == "text"
+        && !s.value.contains(['\'', '\\', '\n', '\r'])
+        && !s.selector.contains([',', ':'])
+        && !s.value.trim().is_empty()
+        && c.steps[..k].iter().all(|p| {
+            matches!(
+                p.op.as_str(),
+                "text" | "visible" | "hidden" | "disabled" | "value"
+            )
+        })
+        && plan::label_only(&scraper::Html::parse_document(html), s, summary)
+    {
+        c.steps[k] = ActionStep {
+            op: "visible".into(),
+            selector: format!("{}[aria-label='{}']", s.selector, s.value),
+            value: String::new(),
+        };
+        return true;
+    }
     if i.kind == "用例错误" {
         if s.op == "click"
             && c.steps.get(k + 1).is_some_and(|n| {
@@ -477,6 +515,33 @@ mod tests {
         assert!(t.dispatch(0, analysis).is_err());
         assert!(t.chat.is_empty());
         assert!(t.check_report("a").is_err());
+    }
+    #[test]
+    fn label_repair_preserves_target_and_explicit_copy() {
+        let mut t = failed();
+        let c = &mut t.suite.cases[0];
+        c.steps = vec![ActionStep {
+            op: "text".into(),
+            selector: "#stage".into(),
+            value: "场景".into(),
+        }];
+        let issue = &plan("用例错误").issues[0];
+        let html = r#"<section id="stage" aria-label="场景">节日快乐</section>"#;
+        assert!(!repair(c, issue, html, "必须显示场景"));
+        assert!(repair(c, issue, html, "展示节日图案"));
+        assert_eq!(c.steps[0].selector, "#stage[aria-label='场景']");
+        assert_eq!(c.steps[0].op, "visible");
+    }
+    #[test]
+    fn test_only_errors_do_not_spend_development_retries() {
+        let mut t = failed();
+        t.suite.triage.recheck_round = 1;
+        let mut a = plan("用例错误");
+        a.issues[0].step = 3;
+        assert!(t.dispatch(0, a).is_err());
+        assert_eq!(t.suite.triage.fixes, 0);
+        assert_eq!(t.model_role(), 6);
+        assert!(t.chat.is_empty());
     }
     #[test]
     fn environment_retry_is_bounded() {

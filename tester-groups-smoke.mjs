@@ -34,6 +34,7 @@ for (const [profile, expected] of [
   ["极矮横幅视口", "1280x360"],
   ["减少动画偏好", "减少动画"],
   ["禁用 JavaScript", "无脚本"],
+  ["脚本初始化失败", "无脚本"],
   ["requestAnimationFrame 不可用", "无动画帧"],
   ["默认", "1280x800"],
 ]) {
