@@ -33,6 +33,8 @@ try {
   );
   assert.ok(t.suite.reports[1].results.every((r) => r.ok));
   assert.ok(!t.qa_digest);
+  assert.deepEqual(t.suite.triage.events.map((e) => e.agent), [6, 0, 6]);
+  assert.ok(!t.chat.some((m) => m.decision_prompt));
   assert.equal(t.suite.triage.fixes, 1);
   assert.equal(t.suite.triage.revisions, 1);
   assert.equal(t.suite.original_cases[0].steps[0].selector, "#old-input");

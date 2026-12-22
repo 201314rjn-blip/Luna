@@ -27,13 +27,25 @@ async function checkGroup(el, step) {
   throw Error("未找到预期可见文本，匹配到 " + texts.length + " 个可见元素");
 }
 async function run(name, width, steps = [], isolation = false) {
+  // Only named test scenarios may change the browser profile, never the baseline checks.
+  const profile = steps.length ? name.split(/[：:]/, 1)[0].trim() : "";
+  const mobile = /^(常见)?移动视口$/.test(profile);
   const context = await browser.newContext({
-    viewport: { width, height: 800 },
+    viewport: {
+      width: mobile ? 390 : width,
+      height: profile === "极矮横幅视口" ? 360 : 800,
+    },
+    reducedMotion: profile === "减少动画偏好" ? "reduce" : "no-preference",
+    javaScriptEnabled: !/^(禁用\s*JavaScript|脚本初始化失败)$/i.test(profile),
     serviceWorkers: "block",
     acceptDownloads: false,
   });
   let fault = "";
   try {
+    if (/^requestAnimationFrame\s*不可用$/.test(profile))
+      await context.addInitScript(() => {
+        window.requestAnimationFrame = undefined;
+      });
     const page = await context.newPage();
     page.setDefaultTimeout(2500);
     context.on("page", (p) => {

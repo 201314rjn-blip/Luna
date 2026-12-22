@@ -526,6 +526,44 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
     }
     Ok(())
 }
+async fn resume_technical_checks(db: &Db) -> Result<(), tokio_postgres::Error> {
+    let rows = db
+        .query(
+            "SELECT t.id,a.id,a.username,a.role_id,r.platforms FROM tasks t
+        JOIN conversations c ON t.conversation_id=c.id JOIN accounts a ON a.id=c.owner_id
+        JOIN platform_roles r ON r.id=a.role_id WHERE c.deleted_at IS NULL AND a.enabled
+        AND t.body->>'status'='waiting' AND t.body#>>'{suite,triage,role}'='0'",
+            &[],
+        )
+        .await?;
+    for row in rows {
+        let me = Member {
+            id: row.get(1),
+            name: row.get(2),
+            role: row.get(3),
+            platforms: row.get(4),
+        };
+        if me.check(0).is_err() {
+            continue;
+        }
+        let Ok(mut t) = load(db, me.id, row.get(0)).await else {
+            continue;
+        };
+        if !t.resume_technical_check() {
+            continue;
+        }
+        if let Some(module) = t.module_id {
+            let Ok(ctx) = modules::business_context(db, &me, module).await else {
+                continue;
+            };
+            t.module_context = Some(ctx);
+        }
+        if save(db, me.id, &mut t).await.is_ok() {
+            tokio::spawn(run(db.clone(), me.id, t));
+        }
+    }
+    Ok(())
+}
 async fn run(db: Db, owner: i32, mut t: Task) {
     while t.status == "running" {
         let id = t.id;
@@ -873,8 +911,8 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
                     .as_str()
                     .is_some_and(|s| s.ends_with("请补充判定依据，确认后将继续协调。"))
             {
-                m["text"] = json!(tester::CHECK_AGAIN);
-                m["decision_prompt"] = json!(true);
+                m["text"] = json!("我会协调团队核对未通过的检查。");
+                m["decision_prompt"] = json!(false);
             }
         }
     }
@@ -1109,6 +1147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .query_opt("SELECT 1 FROM accounts WHERE id=1", &[])
         .await?
         .is_some();
+    resume_technical_checks(&db).await?;
     network::start(listener, app.with_state(db), ready).await?;
     Ok(())
 }
@@ -1288,14 +1327,14 @@ mod tests {
         assert_eq!(t.status, "terminated");
     }
     #[test]
-    fn unresolved_review_waits_before_planning() {
+    fn unresolved_internal_review_blocks_planning_without_prompt() {
         let mut t = Task::default();
         t.ask("制作网页");
         t.advance(r#"{"intent":"develop","reply":"收到"}"#).unwrap();
         t.advance(&review::draft_fixture("初稿")).unwrap();
         t.auto_develop = true;
         let full = review::checks_fixture(&t, "");
-        for n in 0..9 {
+        for n in 0..8 {
             if n == 4 {
                 assert_eq!(t.model_role(), 0);
             }
@@ -1307,14 +1346,10 @@ mod tests {
                 assert_eq!(snapshot, json!(t));
             }
         }
-        assert_eq!(t.status, "waiting");
+        assert!(t.advance(&review::checks_fixture(&t, "方案8")).is_err());
+        assert_ne!(t.status, "waiting");
         assert!(t.git.branch.is_empty());
-        t.resolve("按最新方案制作").unwrap();
-        assert_eq!(t.model_role(), 0);
-        for _ in 0..3 {
-            t.advance(&review::checks_fixture(&t, "")).unwrap();
-        }
-        assert_eq!(t.status, "confirming");
+        assert!(!t.chat.iter().any(|m| m["decision_prompt"] == true));
     }
     #[test]
     fn follow_up_keeps_context_and_is_unpublished() {

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 const html = `<html><body>
+<div id="profile">无脚本</div>
+<script>document.getElementById("profile").textContent =
+  typeof requestAnimationFrame === "undefined" ? "无动画帧" :
+  matchMedia("(prefers-reduced-motion: reduce)").matches ? "减少动画" :
+  innerWidth + "x" + innerHeight;</script>
 <table><tr><td>第一行</td></tr></table><table><tr><td>第二行</td></tr></table>
 <p hidden>隐藏内容</p><p>可见<span hidden>隐藏内容</span></p>
 <button>同名</button><button>同名</button>
@@ -24,6 +29,16 @@ const cases = [
   ],
   [step("text", "table:first-of-type", "第二行")],
 ].map((steps, i) => ({ name: String(i), steps }));
+for (const [profile, expected] of [
+  ["移动视口", "390x800"],
+  ["极矮横幅视口", "1280x360"],
+  ["减少动画偏好", "减少动画"],
+  ["禁用 JavaScript", "无脚本"],
+  ["requestAnimationFrame 不可用", "无动画帧"],
+  ["默认", "1280x800"],
+]) {
+  cases.push({ name: profile + "：环境", steps: [step("text", "#profile", expected)] });
+}
 const results = JSON.parse(
   execFileSync(process.execPath, ["tester.mjs"], {
     input: JSON.stringify({
@@ -37,5 +52,5 @@ assert.deepEqual(
   results.filter((r) => !r.ok).map((r) => r.name),
   ["2", "3", "4", "6"],
 );
-assert.equal(results.length, 10);
+assert.equal(results.length, cases.length + 3);
 console.log("Grouped assertions and strict actions OK");
