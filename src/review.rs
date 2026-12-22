@@ -49,6 +49,8 @@ struct Check {
     change: String,
     #[serde(default)]
     user_question: Option<String>,
+    #[serde(default)]
+    dispute: Option<String>,
 }
 fn optional_change<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
@@ -90,6 +92,7 @@ fn parse(reply: &str) -> Result<Vec<Check>, String> {
         || checks.iter().any(|c| {
             !DIMENSIONS.contains(&c.dimension.as_str())
                 || c.reason.trim().is_empty()
+                || !matches!(c.dispute.as_deref(), None | Some("技术" | "业务" | "无"))
                 || !matches!(c.decision.as_str(), "通过" | "修订" | "询问")
                 || (c.decision == "修订") == c.change.trim().is_empty()
         })
@@ -131,6 +134,33 @@ pub(super) fn plain_question(text: &str) -> Option<&str> {
         "assert",
         "api",
         "traceback",
+        "缓存策略",
+        "框架选型",
+        "依赖版本",
+        "技术方案",
+        "故障排查",
+        "排查问题",
+        "继续测试",
+        "重新运行",
+        "测试官",
+        "技术问题",
+        "测试环境",
+        "重新测试",
+        "重试",
+        "回归测试",
+        "继续检查",
+        "继续修复",
+        "再试一次",
+        "技术实现",
+        "脚本",
+        "javascript",
+        "html",
+        "浏览器内核",
+        "测试工具",
+        "定位失效",
+        "自动修复",
+        "重新定位",
+        "实现方式",
         "用例",
         "断言",
         "定位器",
@@ -160,17 +190,6 @@ pub(super) fn plain_question(text: &str) -> Option<&str> {
     .then_some(text)
 }
 
-fn decision_hint(dimension: &str) -> &'static str {
-    match dimension {
-        "数据安全" => "哪些人可以查看或修改这些内容？",
-        "异常处理" => "无法完成操作时，你希望页面怎样提醒你？",
-        "用户体验" => "你希望这个功能用起来是什么样的？",
-        "需求完整性" => "这次最需要完成哪些事情，哪些可以先不做？",
-        "业务合理性" => "在什么情况下允许继续操作，什么时候应该停下来？",
-        "技术可行性" => "你最需要保留的使用效果是什么？",
-        _ => "完成操作后，你希望看到什么结果？可以举个例子吗？",
-    }
-}
 impl Task {
     pub fn review_prompt(&self) -> String {
         if self.board.is_empty() {
@@ -192,7 +211,7 @@ impl Task {
         };
         let question_rules = if self.model_role() == 0 {
             format!(
-                "总指挥例外：每个检查项另加 user_question 字符串。已有待答问题或决定询问时必填，否则留空。{QUESTION_RULES}"
+                "总指挥例外：每个检查项另加 dispute（业务、技术、无）和 user_question 字符串。对已有问题和新问题分类，只有业务规则、交付范围或授权必须由用户决定时填业务并提问。技术分歧由你协调解决，按原需求通过或修订，交技术官实现、测试官验证，user_question 留空。{QUESTION_RULES}"
             )
         } else {
             String::new()
@@ -204,7 +223,7 @@ impl Task {
             .map(|i| &i.dimension)
             .collect();
         format!(
-            "你是 Luna {role}。对照原始需求和全案检查一致性，不添加无关功能。仅对 {} 各返回一条，禁止修改锁定项。即使只有一项也须用 checks 数组包裹，dimension 原样复制待审维度名。默认只允许这四个字符串字段，不返回协调说明、intent、reply 或其他字段。仅输出 JSON {{\"checks\":[{{\"dimension\":\"维度原名\",\"decision\":\"通过\",\"reason\":\"具体审查依据\",\"change\":\"\"}}]}}。decision 只能为通过、修订、询问。按用户明确要求、已锁定条款、可实现性依次核对。reason 指出条款依据及影响，不杜撰用户决定。合理时直接通过，不因措辞偏好修订。缺少授权或需改变交付范围时必须询问。修订时 change 必须是该项完整新条款，保留正确部分。其余 change 为空字符串。需要用户决定时选询问，reason 写出具体问题和选项。每条简明扼要，不重复提问已解决的问题。{question_rules}",
+            "你是 Luna {role}。对照原始需求和全案检查一致性，不添加无关功能。仅对 {} 各返回一条，禁止修改锁定项。即使只有一项也须用 checks 数组包裹，dimension 原样复制待审维度名。默认只允许这四个字符串字段，不返回协调说明、intent、reply 或其他字段。仅输出 JSON {{\"checks\":[{{\"dimension\":\"维度原名\",\"decision\":\"通过\",\"reason\":\"具体审查依据\",\"change\":\"\"}}]}}。decision 只能为通过、修订、询问。按用户明确要求、已锁定条款、可实现性依次核对。reason 指出条款依据及影响，不杜撰用户决定。合理时直接通过，不因措辞偏好修订。缺少授权或需改变交付范围时必须询问。修订时 change 必须是该项完整新条款，保留正确部分。其余 change 为空字符串。纯技术问题按既定业务要求修订，不向用户提问。需要用户决定业务规则时选询问，reason 写出具体问题和选项。每条简明扼要，不重复提问已解决的问题。{question_rules}",
             json!(open)
         )
     }
@@ -312,15 +331,23 @@ impl Task {
                 item.disputed = true;
             }
             lines.push(format!("- {} · {opinion}", item.dimension));
-            if chief && !item.question.is_empty() {
+            if chief && (!item.question.is_empty() || c.dispute.as_deref() == Some("业务")) {
                 let q = c
                     .user_question
                     .as_deref()
                     .and_then(plain_question)
                     .or_else(|| plain_question(&item.question))
-                    .unwrap_or_else(|| decision_hint(&item.dimension));
-                if !questions.iter().any(|s| s == q) {
-                    questions.push(q.to_owned());
+                    .or_else(|| (c.dispute.as_deref()==Some("业务")).then_some("这项业务规则还需要你确认。能举个例子，说说希望用户操作后看到什么结果吗？"));
+                if c.dispute.as_deref() == Some("技术") || q.is_none() {
+                    item.question.clear();
+                    item.approvals = [false; 2];
+                } else if let Some(q) = q {
+                    let q = q.to_owned();
+                    item.question = q.clone();
+                    item.approvals = [false; 2];
+                    if !questions.iter().any(|s| s == &q) {
+                        questions.push(q);
+                    }
                 }
             }
             if chief {
@@ -374,13 +401,7 @@ impl Task {
             }
         } else if wait {
             if questions.is_empty() {
-                for item in self.board.iter().filter(|i| !i.locked) {
-                    questions.push(
-                        plain_question(&item.question)
-                            .unwrap_or_else(|| decision_hint(&item.dimension))
-                            .to_owned(),
-                    );
-                }
+                return Err("内部评审尚未达成一致，已暂停开发。".into());
             }
             self.ask_decision(&questions.join("\n\n"));
         }
@@ -444,6 +465,18 @@ fn coordinator_cannot_bypass_two_reviews() {
     assert_eq!(t.status, "confirming");
     assert_eq!(json!(t.board)[0], before[0]);
     assert!(t.board.iter().all(|x| x.locked));
+}
+#[test]
+fn technical_review_returns_to_both_reviewers() {
+    let mut t = coordination_fixture();
+    t.board.iter_mut().find(|x| !x.locked).unwrap().question = "要使用哪种缓存？".into();
+    t.advance(&json!({"checks":[{"dimension":"可验收性","decision":"通过","reason":"采用现有方式","dispute":"技术","user_question":"要使用哪种缓存？"}]}).to_string()).unwrap();
+    assert_eq!(t.status, "running");
+    assert_eq!(t.model_role(), 5);
+    for _ in 0..2 {
+        t.advance(&checks_fixture(&t, "")).unwrap();
+    }
+    assert_eq!(t.status, "confirming");
 }
 #[test]
 fn business_question_requires_user_even_if_chief_agrees() {

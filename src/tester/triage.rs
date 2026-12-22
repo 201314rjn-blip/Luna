@@ -34,9 +34,24 @@ struct Issue {
     #[serde(default)]
     selector: String,
 }
-pub(crate) const CHECK_AGAIN: &str =
-    "这次检查还有几项没通过，暂时不能发布。你希望我按原要求继续检查，还是想调整一下页面效果？";
 impl Task {
+    // Only the old, machine-generated test handoff is eligible. Never synthesize a user reply.
+    pub(crate) fn resume_technical_check(&mut self) -> bool {
+        let triage = &self.suite.triage;
+        if self.status!="waiting" || !self.testing() || triage.role != Some(0)
+            || !triage.events.last().is_some_and(|e| e.agent==0 && e.round==self.suite.reports.len()
+                && e.detail.ends_with("请补充判定依据，确认后将继续协调。")
+                && !e.detail.contains("需求歧义"))
+            || !self.chat.last().is_some_and(|m| m["agent"]==0 && m["text"].as_str().is_some_and(|s|
+                s.ends_with("请补充判定依据，确认后将继续协调。") ||
+                s=="这次检查还有几项没通过，暂时不能发布。你希望我按原要求继续检查，还是想调整一下页面效果？"))
+        {return false}
+        self.chat.pop();
+        self.report(0, "我会安排团队重新检查并处理发现的问题。");
+        self.status = "running".into();
+        self.suite.triage.role = None;
+        true
+    }
     fn trace(&mut self, agent: usize, detail: String) {
         self.suite.triage.events.push(Event {
             round: self.suite.reports.len(),
@@ -97,7 +112,9 @@ impl Task {
                         .iter()
                         .map(|v| Issue {
                             id: v["id"].as_u64().unwrap() as usize,
-                            kind: if v["id"] == 3 {
+                            kind: if self.suite.triage.events.is_empty() {
+                                "无法判断"
+                            } else if v["id"] == 3 {
                                 "定位失效"
                             } else {
                                 "功能缺陷"
@@ -127,14 +144,14 @@ impl Task {
         };
         let question_rules = if agent == 0 {
             format!(
-                "在 issues 同级另加 user_question。需要用户确认时，围绕未确定的使用效果提问，其他情况为空字符串。{} 结合用户澄清中的问答，不重复已回答的问题。",
+                "在 issues 同级另加 user_question。只有需求歧义且需要用户选择业务规则时才提问。无法判断、环境、定位、用例、实现方式、是否重试均由你协调测试官和技术官，不得询问用户。明确的需求已足够时按原标准修复，其他情况为空字符串。{} 结合用户澄清中的问答，不重复已回答的问题。",
                 review::QUESTION_RULES
             )
         } else {
             String::new()
         };
         let prompt = format!(
-            r##"你是 Luna {role}。严格只输出 JSON {{"issues":[{{"id":3,"kind":"定位失效","reason":"证据及处理建议","step":1,"selector":"#new"}}]}}。逐条返回所有失败 id，保持原编号。kind 只能是 功能缺陷、用例错误、定位失效、环境异常、需求歧义、无法判断。禁止根据源码降低验收标准，页面缺少所需功能应判功能缺陷，不得用其他区域的内容凑通过。定位失效时 step 为用例中从1起的步骤号，selector 必须是等价、稳定、唯一的现存 CSS 控件或文本容器。用例错误时 step 指误操作的序号，可自动删除键盘激活前多余的同控件点击或连续重复的点击，其他情况交总指挥。脚本异常和溢出属于页面问题；单纯超时不等于环境故障。reason 简述预期、观测、判断依据和建议；证据不足选无法判断，不猜测原因。非定位问题 selector 留空，不涉及操作时 step 为 0。不要重复已经失败且无新证据的修复。{question_rules}"##,
+            r##"你是 Luna {role}。严格只输出 JSON {{"issues":[{{"id":3,"kind":"定位失效","reason":"证据及处理建议","step":1,"selector":"#new"}}]}}。逐条返回所有失败 id，保持原编号。kind 只能是 功能缺陷、用例错误、定位失效、环境异常、需求歧义、无法判断。只有原需求没有说明且不同选择会改变业务行为或范围才算需求歧义。技术实现和测试方法的分歧不算需求歧义。禁止根据源码降低验收标准，页面缺少所需功能应判功能缺陷，不得用其他区域的内容凑通过。定位失效时 step 为用例中从1起的步骤号，selector 必须是等价、稳定、唯一的现存 CSS 控件或文本容器。用例错误时 step 指误操作的序号，可自动删除键盘激活前多余的同控件点击或连续重复的点击，其他情况交总指挥。脚本异常和溢出属于页面问题；单纯超时不等于环境故障。reason 简述预期、观测、判断依据和建议；证据不足选无法判断，不猜测原因。非定位问题 selector 留空，不涉及操作时 step 为 0。不要重复已经失败且无新证据的修复。{question_rules}"##,
         );
         let data = json!({"需求":self.summary,"失败":failed,"历次诊断":self.suite.triage.events,"用户澄清":self.suite.triage.answers,"页面":self.html});
         agents::authorize(
@@ -171,10 +188,7 @@ impl Task {
             .map(|(i, _)| i)
             .collect();
         let mut cases = self.suite.cases.clone();
-        let asks_business = a
-            .issues
-            .iter()
-            .any(|i| matches!(i.kind.as_str(), "需求歧义" | "无法判断"));
+        let question = a.user_question.as_deref().and_then(review::plain_question);
         let mut consult = false;
         let mut notes = vec![];
         let mut bugs = vec![];
@@ -239,37 +253,26 @@ impl Task {
             self.trace(agent, format!("{diagnosis}\n请测试官复核"));
             self.suite.triage.recheck_round = round;
             self.suite.triage.role = Some(6);
-        } else if unclear || unknown {
-            if agent == 0 {
-                self.trace(
-                    0,
-                    format!("{diagnosis}\n请补充判定依据，确认后将继续协调。"),
-                );
-                let question = if asks_business {
-                    a.user_question.as_deref().and_then(review::plain_question)
-                } else {
-                    None
-                };
-                self.ask_decision(question.unwrap_or(if unclear {
-                    "我想确认一下，你希望用户做什么操作，之后看到什么结果？可以举一个例子。"
-                } else {
-                    CHECK_AGAIN
-                }));
-            } else {
-                self.trace(agent, format!("{diagnosis}\n交总指挥协调。"));
-                self.suite.triage.role = Some(0);
-            }
+        } else if (unclear || unknown) && agent != 0 {
+            self.trace(agent, format!("{diagnosis}\n交总指挥协调。"));
+            self.suite.triage.role = Some(0);
+        } else if unclear && let Some(q) = question {
+            self.trace(0, format!("{diagnosis}\n等待确认业务规则。"));
+            self.ask_decision(q);
         } else if env {
             self.trace(agent, diagnosis);
             self.suite.triage.role = None;
             self.recover_browser("测试运行环境异常")?;
         } else {
+            if unknown || unclear {
+                bugs.push(format!("总指挥协调：按原需求复现以下问题，保留验收标准，只修复实际缺陷，不为测试硬编码。修复后交测试官完整回归。\n{diagnosis}"));
+            }
             if changed && self.suite.triage.revisions >= 2
                 || !bugs.is_empty() && self.suite.triage.fixes >= 2
             {
                 self.trace(agent, format!("{diagnosis}\n已达自动修复上限，停止修改。"));
                 self.suite.triage.role = None;
-                return Err("回归未通过，已停止自动修改。可重试测试或提出新的修改需求。".into());
+                return Err("自动修复后仍未通过检查，已停止修改并阻止发布。".into());
             }
             if changed {
                 if self.suite.original_cases.is_empty() {
@@ -416,7 +419,7 @@ mod tests {
         assert_eq!(t.model_role(), 1);
         t.dispatch(1, plan("无法判断")).unwrap();
         assert_eq!(t.model_role(), 0);
-        let mut analysis = plan("无法判断");
+        let mut analysis = plan("需求歧义");
         analysis.user_question = Some("数量为零时，你希望允许提交还是提醒重新填写？".into());
         analysis.issues[0].reason = "selector #new".into();
         t.dispatch(0, analysis).unwrap();
@@ -435,21 +438,45 @@ mod tests {
         assert!(!t.testing());
     }
     #[test]
-    fn internal_details_stay_in_report() {
+    fn legacy_recovery_skips_business_questions() {
         let mut t = failed();
+        t.suite.triage.role = Some(0);
+        let suffix = "请补充判定依据，确认后将继续协调。";
+        t.trace(0, format!("需求歧义 · 场景\n{suffix}"));
+        t.ask_decision(suffix);
+        assert!(!t.resume_technical_check());
+        t.trace(0, format!("定位失效 · 场景\n{suffix}"));
+        assert!(t.resume_technical_check());
+        assert!(!t.resume_technical_check());
+        assert_eq!(t.model_role(), 6);
+        assert!(t.suite.triage.answers.is_empty());
+    }
+    #[test]
+    fn unknown_is_coordinated_without_asking() {
+        let mut t = failed();
+        t.dispatch(6, plan("无法判断")).unwrap();
+        assert_eq!(t.suite.triage.role, Some(0));
         let mut analysis = plan("无法判断");
-        analysis.user_question = Some("如何修改 CSS 选择器 #new？".into());
+        analysis.user_question = Some("还要再试一次吗？".into());
         t.dispatch(0, analysis).unwrap();
-        assert_eq!(t.chat.last().unwrap()["text"], CHECK_AGAIN);
-        assert!(
-            t.suite
-                .triage
-                .events
-                .last()
-                .unwrap()
-                .detail
-                .contains("依据")
-        );
+        assert_eq!(t.status, "running");
+        assert!(t.chat.is_empty());
+        assert_eq!(t.suite.triage.fixes, 1);
+        assert!(!t.testing());
+        assert!(t.repair_brief().contains("依据"));
+        assert!(t.check_report("a").is_err());
+    }
+    #[test]
+    fn technical_questions_never_escape_or_loop() {
+        let mut t = failed();
+        t.dispatch(6, plan("需求歧义")).unwrap();
+        t.dispatch(1, plan("无法判断")).unwrap();
+        t.suite.triage.fixes = 2;
+        let mut analysis = plan("需求歧义");
+        analysis.user_question = Some("如何修改 CSS 选择器 #new？".into());
+        assert!(t.dispatch(0, analysis).is_err());
+        assert!(t.chat.is_empty());
+        assert!(t.check_report("a").is_err());
     }
     #[test]
     fn environment_retry_is_bounded() {
