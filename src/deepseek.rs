@@ -153,7 +153,14 @@ pub async fn model(
         });
     }
     let body = payload(t, "", evidence.map(|e| &e.data));
-    super::agents::call(db, t.model_role(), body, None).await
+    if t.at == 1 && !t.butler_pending {
+        super::agents::call_checked(db, t.model_role(), body, None, |text| {
+            t.validate_review_response(text)
+        })
+        .await
+    } else {
+        super::agents::call(db, t.model_role(), body, None).await
+    }
 }
 fn usage(result: &Value) -> Option<i64> {
     let u = &result["usage"];
