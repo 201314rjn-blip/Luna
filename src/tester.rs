@@ -1,5 +1,7 @@
 use super::*;
+mod plan;
 mod triage;
+use plan::parse;
 use std::{process::Stdio, time::Duration};
 use tokio::io::AsyncWriteExt;
 static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -40,52 +42,6 @@ struct Outcome {
     #[serde(default)]
     error: String,
 }
-fn parse(text: &str, n: usize) -> Result<Vec<Case>, String> {
-    #[derive(Deserialize)]
-    struct Plan {
-        cases: Vec<Case>,
-    }
-    let Plan { cases } = serde_json::from_str(text).map_err(|_| "测试用例格式错误，请重试")?;
-    if !(1..=18).contains(&cases.len())
-        || !(1..=n).all(|id| cases.iter().any(|c| c.covers.contains(&id)))
-        || !["功能", "异常", "边界"]
-            .iter()
-            .all(|k| cases.iter().any(|c| c.kind == *k))
-    {
-        return Err("用例未覆盖全部条款或缺少功能、异常、边界测试，请重试".into());
-    }
-    for c in &cases {
-        if c.name.trim().is_empty()
-            || c.covers.is_empty()
-            || c.covers.iter().any(|id| !(1..=n).contains(id))
-            || !(1..=14).contains(&c.steps.len())
-            || c.steps.iter().any(|s| {
-                s.selector.trim().is_empty()
-                    || s.selector.contains(">>")
-                    || !matches!(
-                        s.op.as_str(),
-                        "click"
-                            | "press"
-                            | "select"
-                            | "fill"
-                            | "visible"
-                            | "hidden"
-                            | "text"
-                            | "value"
-                            | "disabled"
-                    )
-                    || (s.op == "text" && s.value.trim().is_empty())
-            })
-            || !matches!(
-                c.steps.last().unwrap().op.as_str(),
-                "visible" | "hidden" | "text" | "value" | "disabled"
-            )
-        {
-            return Err("测试用例缺少有效动作或结果断言，请重试".into());
-        }
-    }
-    Ok(cases)
-}
 async fn plan(db: &Client, t: &Task) -> Result<Vec<Case>, String> {
     let n = t.board.len().max(1);
     #[cfg(test)]
@@ -116,7 +72,7 @@ async fn plan(db: &Client, t: &Task) -> Result<Vec<Case>, String> {
         return parse(&json!({"cases":cases}).to_string(), n);
     }
     let prompt = format!(
-        r#"你是 Luna 测试官。只输出 JSON {{"cases":[{{"name":"具体操作和预期","kind":"功能","covers":[1],"steps":[{{"op":"text","selector":".result","value":"预期"}}]}}]}}。从最终需求独立推导预期，逐条检查所有功能及验收点，代码仅用于找定位器，缺失功能也写出会失败的断言。从可观察的状态变化验证结果，不能只断言按钮存在、整页含关键词或隐藏了从未出现的元素。先验证操作前提，再验证结果。需求中的示例值不等于固定答案。covers 只写断言实际验证的条款序号，必须完整覆盖 1 到 {n}。3 至 18 个用例，kind 必须包含功能、异常、边界。仅对实际要求的行为检查可见性、错误输入与临界值；纯展示页验证内容和不应出现的状态，不虚构输入控件或业务规则。每例从全新网页开始，最多14步，selector 使用源码中实际存在的稳定 CSS，操作必须唯一定位，不要猜测 ID。文本、visible 至少一个可见匹配，hidden 所有匹配均不可见。严格确认内容在目标区域内，多值属性按词匹配。press 自带聚焦，测试键盘切换时先断言初始状态，不能用 click 聚焦造成重复触发。使用确定的合成输入，禁止使用真实个人资料或外部依赖。操作 click、fill、press（仅 Enter/Escape/Tab/ArrowDown/ArrowUp）、select，末步必须断言 visible、hidden、disabled、text（包含可见文本）、value（输入值相等）。value 均为字符串。条款数组从 1 编号。"#,
+        r#"你是 Luna 测试官。只输出 JSON {{"cases":[{{"name":"具体操作和预期","kind":"功能","covers":[1],"steps":[{{"op":"text","selector":".result","value":"预期"}}]}}]}}。从最终需求独立推导预期，逐条检查所有功能及验收点，代码仅用于找定位器，缺失功能也写出会失败的断言。从可观察的状态变化验证结果，不能只断言按钮存在、整页含关键词或隐藏了从未出现的元素。先验证操作前提，再验证结果。需求中的示例值不等于固定答案。covers 只写断言实际验证的条款序号，必须完整覆盖 1 到 {n}。3 至 18 个用例，kind 必须包含功能、异常、边界。仅对实际要求的行为检查可见性、错误输入与临界值；纯展示页验证内容和不应出现的状态，不虚构输入控件或业务规则。每例从全新网页开始，最多14步，selector 使用源码中实际存在的稳定 CSS，操作必须唯一定位，不要猜测 ID。文本、visible 至少一个可见匹配，hidden 所有匹配均不可见。严格确认内容在目标区域内，多值属性按词匹配。press 自带聚焦，测试键盘切换时先断言初始状态，不能用 click 聚焦造成重复触发。使用确定的合成输入，禁止使用真实个人资料或外部依赖。操作 click、fill、press（仅 Enter/Escape/Tab/ArrowDown/ArrowUp）、select，末步必须断言 visible、hidden、disabled、text（包含可见文本）、value（输入值相等）。每步只写 op、selector、value。value 一律使用 JSON 字符串，数字也要加双引号；click、visible、hidden、disabled 的 value 用空字符串。CSS 属性优先使用单引号避免 JSON 转义错误。covers 为整数数组，从 1 编号。避免重复步骤，优先生成简短、完整的测试计划，禁止在 JSON 前后添加说明。"#,
     );
     let clauses = json!(t.board)
         .as_array()
@@ -125,23 +81,48 @@ async fn plan(db: &Client, t: &Task) -> Result<Vec<Case>, String> {
         .map(|v| v["clause"].clone())
         .collect::<Value>();
     let data = json!({"最终需求":t.summary,"条款":clauses,"源码":t.html});
-    let body = json!({"messages":deepseek::messages(&prompt,data),"response_format":{"type":"json_object"},"thinking":{"type":"disabled"},"max_tokens":8192,"stream":false});
-    let cases = parse(&agents::call(db, 6, body, None).await?, n)?;
+    let body = json!({"messages":deepseek::messages(&prompt,data),"response_format":{"type":"json_object"},"thinking":{"type":"disabled"},"max_tokens":16384,"stream":false});
+
     let controls =
         scraper::Selector::parse("button,input:not([type=hidden]),select,textarea,[role=button]")
             .unwrap();
-    if scraper::Html::parse_document(&t.html)
+    let interactive = scraper::Html::parse_document(&t.html)
         .select(&controls)
         .next()
-        .is_some()
-        && !cases
-            .iter()
-            .flat_map(|c| &c.steps)
-            .any(|s| matches!(s.op.as_str(), "click" | "fill" | "select" | "press"))
-    {
-        return Err("测试用例未实际操作页面控件，请重新生成".into());
+        .is_some();
+    checked_plan(db, body, n, interactive).await
+}
+async fn checked_plan(
+    db: &Client,
+    body: Value,
+    n: usize,
+    interactive: bool,
+) -> Result<Vec<Case>, String> {
+    fn feedback(reason: &str, invalid: bool) -> Option<String> {
+        let hint = if invalid {
+            reason
+        } else if reason.contains("（length") {
+            "输出被截断，请缩短用例名称、简化选择器并合并重复步骤"
+        } else {
+            return None;
+        };
+        Some(format!(
+            "上次测试计划未通过校验：{hint}。请按原始需求重新生成完整 cases JSON，不得删减覆盖范围。"
+        ))
     }
-    Ok(cases)
+    agents::call_decoded(db, 6, body, None, Some(feedback), |text| {
+        let cases = parse(&text, n)?;
+        if interactive
+            && !cases
+                .iter()
+                .flat_map(|c| &c.steps)
+                .any(|s| matches!(s.op.as_str(), "click" | "fill" | "select" | "press"))
+        {
+            return Err("测试用例未实际操作页面控件，请重新生成".into());
+        }
+        Ok(cases)
+    })
+    .await
 }
 async fn browser(t: &Task) -> Result<Vec<Outcome>, String> {
     let _slot = SLOTS.acquire().await.map_err(|_| "浏览器不可用")?;
@@ -312,6 +293,91 @@ mod tests {
         for action in ["evaluate", "click", "navigate"] {
             plan["cases"][0]["steps"][0]["op"] = json!(action);
             assert!(parse(&plan.to_string(), 1).is_err());
+        }
+    }
+    #[test]
+    fn compatible_plans_normalize_without_changing_expectations() {
+        let mut cases = examples()["cases"].clone();
+        cases[0]["steps"] = json!([{"op":"fill","selector":"input","value":0},{"op":"click","selector":"button","value":null},{"op":"text","selector":"output","value":42}]);
+        cases[0]["covers"] = json!(["1", 2]);
+        let wrapper = json!({"test_cases":cases});
+        for text in [cases.to_string(), format!("```json\n{wrapper}\n```")] {
+            let parsed = parse(&text, 2).unwrap();
+            assert_eq!(parsed[0].steps[0].value, "0");
+            assert_eq!(parsed[0].steps[2].value, "42");
+            assert_eq!(parsed[0].covers, [1, 2]);
+        }
+    }
+    #[test]
+    fn malformed_steps_are_not_silently_dropped() {
+        for bad in [
+            json!({"op":"text","selector":"#out","value":null}),
+            json!({"op":"press","selector":"input","value":"F1"}),
+            json!({"op":"hidden","selector":"a >> b"}),
+            json!({"op":"value","selector":"#out"}),
+        ] {
+            let mut plan = examples();
+            plan["cases"][1]["steps"] = json!([bad,{"op":"visible","selector":"button"}]);
+            assert!(
+                parse(&plan.to_string(), 1)
+                    .err()
+                    .unwrap()
+                    .contains("第 2 条第 1 步")
+            );
+        }
+        assert!(parse("{\"cases\":[", 1).err().unwrap().contains("不完整"));
+    }
+    #[tokio::test]
+    #[ignore = "Local PostgreSQL and synthetic test plans, no external model"]
+    async fn tester_plan_recovery() {
+        let (db, conn) = tokio_postgres::Config::new()
+            .host("127.0.0.1")
+            .port(15432)
+            .user("luna")
+            .dbname("postgres")
+            .password(std::fs::read(".runtime/key").unwrap())
+            .connect(NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        db.batch_execute("CREATE TEMP TABLE marker(id int); SET search_path TO pg_temp")
+            .await
+            .unwrap();
+        config::init(&db).await.unwrap();
+        agents::init(&db).await.unwrap();
+        db.batch_execute(r#"UPDATE agent_rules SET settings=settings || '{"fallback":"deepseek-v4-pro","retries":1,"budget":3}'::jsonb WHERE role=6"#).await.unwrap();
+        let mut valid = examples();
+        for c in valid["cases"].as_array_mut().unwrap() {
+            c["covers"] = json!([1, 2, 3, 4, 5, 6, 7]);
+            c["steps"] = json!([{"op":"click","selector":"button","value":null},{"op":"text","selector":"output","value":42}]);
+        }
+        let body = json!({"messages":deepseek::messages("测试",json!({})),"_mock":{"primary":"reply:{\"cases\":[","backup":format!("reply:{valid}")}});
+        let cases = checked_plan(&db, body.clone(), 7, true).await.unwrap();
+        assert!(
+            checked_plan(&db, body, 7, true)
+                .await
+                .err()
+                .unwrap()
+                .contains("预算")
+        );
+        let calls = db
+            .query("select kind,status from agent_calls order by id", &[])
+            .await
+            .unwrap();
+        assert_eq!(calls.len(), 3);
+        for (row, (kind, status)) in
+            calls
+                .iter()
+                .zip([("主模型", "失败"), ("重试", "失败"), ("备用", "成功")])
+        {
+            assert_eq!(row.get::<_, String>(0), kind);
+            assert_eq!(row.get::<_, String>(1), status);
+        }
+        let mut t=Task{html:"<html><body><button onclick=\"document.querySelector('output').textContent='42'\">Run</button><output></output></body></html>".into(),..Default::default()};
+        t.suite.cases = cases;
+        let results = browser(&t).await.unwrap();
+        for result in results {
+            assert!(result.ok, "{}", result.error)
         }
     }
     #[test]
