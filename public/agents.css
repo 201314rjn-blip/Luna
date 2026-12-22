@@ -1,0 +1,241 @@
+#agentHub {
+  container-type: inline-size;
+  --ah-muted: #656c87;
+  --ah-line: #e3e4f1;
+  color: #292943;
+}
+.ahHeading,
+.ahSwitch,
+.ahChecks,
+.ahChecks label,
+.ahSave,
+.ahLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ahHeading,
+.ahLine {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ahHeading h2,
+.ahHeading h3 {
+  font-size: 18px;
+  margin: 0;
+}
+.ahHeading h2 {
+  font-size: 21px;
+}
+.ahGrid {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+  margin-top: 16px;
+}
+.ahRoster,
+.ahPanel,
+.ahSave {
+  background: white;
+  border: 1px solid var(--ah-line);
+  border-radius: 17px;
+  box-shadow: 0 5px 18px #362a7806;
+}
+.ahRoster {
+  position: sticky;
+  top: 12px;
+  padding: 8px;
+  display: grid;
+  gap: 4px;
+}
+.ahRoster button {
+  text-align: left;
+  justify-content: flex-start;
+  gap: 12px;
+  border-radius: 12px;
+  padding: 10px;
+}
+.ahRoster button:is([aria-pressed="true"], :hover) {
+  color: #5e46d7;
+  background: #efedff;
+}
+.ahRoster em {
+  display: block;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--ah-muted);
+}
+.ahPanel {
+  margin-left: 0;
+  padding: 20px;
+  margin-bottom: 14px;
+}
+.ahPanel > label,
+.ahForm label {
+  display: grid;
+  gap: 7px;
+  margin-top: 15px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.ahPanel p,
+.ahHeading span,
+.ahLine,
+.ahSave span {
+  font-size: 12px;
+  color: var(--ah-muted);
+  line-height: 1.75;
+}
+.ahPanel p {
+  margin-top: 10px;
+}
+#agentHub :is(textarea, input[type="number"], select, .ahPrimary) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  background: #fafbff;
+  color: #323451;
+  border: 1px solid var(--ah-line);
+  padding: 9px 12px;
+  line-height: 1.55;
+  font-size: 14px;
+  font-weight: 400;
+  border-radius: 10px;
+}
+#agentHub textarea {
+  resize: vertical;
+  min-height: 70px;
+  max-height: 380px;
+  outline-offset: 2px;
+}
+#agentHub :focus-visible {
+  outline: 2px solid #a191ff;
+}
+#agentHub input[type="checkbox"] {
+  accent-color: #644cec;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+#agentHub .ahPrimary {
+  background: #f1f1f9;
+}
+.ahPanel details {
+  margin-top: 12px;
+  background: #f8f8ff;
+  padding: 10px 12px;
+  border-radius: 11px;
+}
+.ahPanel details details {
+  background: white;
+}
+.ahPanel summary {
+  cursor: pointer;
+  color: #5b49bc;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ahCopy {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+  color: #494960;
+}
+.ahForm,
+.ahMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+.ahMetrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.ahMetrics div {
+  padding: 12px;
+  background: #f4f3ff;
+  color: var(--ah-muted);
+  font-size: 12px;
+  border-radius: 11px;
+  overflow-wrap: anywhere;
+}
+.ahMetrics strong {
+  display: block;
+  color: #5648ad;
+  font-size: 19px;
+  margin-top: 4px;
+}
+#agentHub #ahPeriod {
+  width: auto;
+  font-size: 13px;
+  padding-block: 5px;
+}
+.ahChecks {
+  flex-wrap: wrap;
+  margin-top: 15px;
+}
+.ahChecks label,
+.ahSwitch {
+  font-size: 13px;
+  background: #f5f5fe;
+  border-radius: 9px;
+  padding: 8px 11px;
+  cursor: pointer;
+}
+.ahLine {
+  padding: 8px 0;
+  border-top: 1px solid #efeff8;
+}
+.ahSave {
+  position: sticky;
+  bottom: 6px;
+  padding: 12px 16px;
+  flex-wrap: wrap;
+  z-index: 2;
+  box-shadow: 0 3px 16px #34336712;
+}
+.ahSave span {
+  margin-right: auto;
+}
+@container (max-width:810px) {
+  .ahGrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .ahRoster {
+    position: static;
+    display: flex;
+    overflow-x: auto;
+  }
+  .ahRoster button {
+    flex: none;
+    gap: 7px;
+    padding: 7px;
+  }
+  .ahPanel {
+    padding: 15px;
+  }
+}
+@container (max-width:540px) {
+  .ahMetrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ahHeading h2 {
+    font-size: 18px;
+  }
+  .ahForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ahSave {
+    padding: 10px;
+  }
+  .ahSave span {
+    width: 100%;
+  }
+  .ahSave button {
+    flex: 1;
+    padding-inline: 6px;
+  }
+}

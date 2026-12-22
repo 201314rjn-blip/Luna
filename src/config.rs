@@ -1,10 +1,10 @@
-use super::{Api, Db, codex, deepseek, err};
+use super::{Api, Db, agents, codex, err};
 use axum::{Json, extract::State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::Client;
 
-const MODELS: [&str; 2] = ["deepseek-flash", "deepseek-v4-pro"];
+pub const MODELS: [&str; 2] = ["deepseek-flash", "deepseek-v4-pro"];
 pub async fn init(db: &Client) -> Result<(), tokio_postgres::Error> {
     db.batch_execute("CREATE TABLE IF NOT EXISTS role_models(
       role_id integer PRIMARY KEY,
@@ -112,6 +112,10 @@ impl Edit {
 const STALE: &str = "配置已在其他页面更新，请刷新后重试";
 pub async fn save(State(db): State<Db>, Json(input): Json<Edit>) -> Api<Json<Value>> {
     input.validate().map_err(err)?;
+    let _settings = agents::SETTINGS.lock().await;
+    agents::check_primary(&db, input.role as usize, &input.model)
+        .await
+        .map_err(err)?;
     let (_, old, rev) = resolve(&db, input.role).await.map_err(err)?;
     if rev != input.revision {
         return Err(err(STALE));
@@ -132,14 +136,18 @@ pub async fn test(State(db): State<Db>, Json(input): Json<Edit>) -> Api<Json<Val
     if rev != input.revision {
         return Err(err(STALE));
     }
+    let i = input.role as usize;
+    let key = if input.model == codex::MODEL {
+        String::new()
+    } else {
+        input.effective(old).map_err(err)?
+    };
+    let _slot = agents::acquire(&db, i).await.map_err(err)?;
     let start = std::time::Instant::now();
-    if input.model == codex::MODEL {
-        codex::test_connection().await.map_err(err)?;
-        return Ok(Json(json!({"ms":start.elapsed().as_millis()})));
-    }
-    let key = input.effective(old).map_err(err)?;
-    let body = json!({"model":input.model,"messages":[{"role":"user","content":"Reply only OK"}],"thinking":{"type":"disabled"},"max_tokens":16,"stream":false});
-    deepseek::request(&key, &body, 30).await.map_err(err)?;
+    let body = json!({"messages":[{"role":"user","content":"Reply only OK"}],"thinking":{"type":"disabled"},"max_tokens":16,"stream":false});
+    agents::call(&db, i, body, Some((input.model, key)))
+        .await
+        .map_err(err)?;
     Ok(Json(json!({"ms":start.elapsed().as_millis()})))
 }
 

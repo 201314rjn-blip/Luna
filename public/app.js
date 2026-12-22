@@ -1377,6 +1377,7 @@ function render() {
   if (page === WAREHOUSE) loadWarehouse();
   if (page === 3) {
     if (sectionName === "models") loadModels();
+    else if (sectionName === "agents" && me.admin) agentHub.load();
     else loadDirectory();
   }
   resizeComposer();
