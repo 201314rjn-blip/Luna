@@ -1,4 +1,5 @@
 use super::*;
+mod draw;
 mod plan;
 mod triage;
 use plan::parse;
@@ -72,7 +73,7 @@ async fn plan(db: &Client, t: &Task) -> Result<Vec<Case>, String> {
         return parse(&json!({"cases":cases}).to_string(), n);
     }
     let prompt = format!(
-        r#"你是 Luna 测试官。只输出 JSON {{"cases":[{{"name":"具体操作和预期","kind":"功能","covers":[1],"steps":[{{"op":"text","selector":".result","value":"预期"}}]}}]}}。从最终需求独立推导预期，逐条检查所有功能及验收点，代码仅用于找定位器，缺失功能也写出会失败的断言。从可观察的状态变化验证结果，不能只断言按钮存在、整页含关键词或隐藏了从未出现的元素。先验证操作前提，再验证结果。需求中的示例值不等于固定答案。covers 只写断言实际验证的条款序号，必须完整覆盖 1 到 {n}。3 至 18 个用例，kind 必须包含功能、异常、边界。仅对实际要求的行为检查可见性、错误输入与临界值；纯展示页验证内容和不应出现的状态，不虚构输入控件或业务规则。默认桌面环境。确需特定环境时，用例名必须以以下前缀之一加中文冒号开头：移动视口、极矮横幅视口、减少动画偏好、禁用 JavaScript、requestAnimationFrame 不可用。不要声称模拟其他环境。text 不包含 aria-label 等属性内容。检查标签时用 visible 配合 [aria-label='名称']，正文须另行验证。降级场景中必须保留的内容用 visible，hidden 仅用于明确应消失的对象。逐条核对用例标题与断言方向。每例从全新网页开始，最多14步，selector 使用源码中实际存在的稳定 CSS，操作必须唯一定位，不要猜测 ID。文本、visible 至少一个可见匹配，hidden 所有匹配均不可见。严格确认内容在目标区域内，多值属性按词匹配。press 自带聚焦，测试键盘切换时先断言初始状态，不能用 click 聚焦造成重复触发。使用确定的合成输入，禁止使用真实个人资料或外部依赖。操作 click、fill、press（仅 Enter/Escape/Tab/ArrowDown/ArrowUp）、select，末步必须断言 visible、hidden、disabled、text（包含可见文本）、value（输入值相等）。每步只写 op、selector、value。value 一律使用 JSON 字符串，数字也要加双引号；click、visible、hidden、disabled 的 value 用空字符串。CSS 属性优先使用单引号避免 JSON 转义错误。covers 为整数数组，从 1 编号。避免重复步骤，优先生成简短、完整的测试计划，禁止在 JSON 前后添加说明。"#,
+        r#"你是 Luna 测试官。只输出 JSON {{"cases":[{{"name":"具体操作和预期","kind":"功能","covers":[1],"steps":[{{"op":"text","selector":".result","value":"预期"}}]}}]}}。从最终需求独立推导预期，逐条检查所有功能及验收点，代码仅用于找定位器，缺失功能也写出会失败的断言。从可观察的状态变化验证结果，不能只断言按钮存在、整页含关键词或隐藏了从未出现的元素。先验证操作前提，再验证结果。需求中的示例值不等于固定答案。随机抽取且相邻不重复时，禁止写死点击后的某一句。若脚本使用内置 JSON 字符串数组，使用 draw（每次点击验证属于集合且与上次不同）、drawsingle（模拟仅首条）、drawempty（模拟空集合并验证默认文案不变）作为点击后的断言，selector 指向唯一可见输出，value 只填数组变量名。三种场景分开，不混用。covers 只写断言实际验证的条款序号，必须完整覆盖 1 到 {n}。3 至 18 个用例，kind 必须包含功能、异常、边界。仅对实际要求的行为检查可见性、错误输入与临界值；纯展示页验证内容和不应出现的状态，不虚构输入控件或业务规则。默认桌面环境。确需特定环境时，用例名必须以以下前缀之一加中文冒号开头：移动视口、极矮横幅视口、减少动画偏好、禁用 JavaScript、脚本初始化失败、禁用非必要视觉效果、requestAnimationFrame 不可用。不要声称模拟其他环境。text 不包含 aria-label 等属性内容。检查标签时用 visible 配合 [aria-label='名称']，正文须另行验证。降级场景中必须保留的内容用 visible，hidden 仅用于明确应消失的对象。逐条核对用例标题与断言方向。每例从全新网页开始，最多14步，selector 使用源码中实际存在的稳定 CSS，操作必须唯一定位，不要猜测 ID。文本、visible 至少一个可见匹配，hidden 所有匹配均不可见。严格确认内容在目标区域内，多值属性按词匹配。press 自带聚焦，测试键盘切换时先断言初始状态，不能用 click 聚焦造成重复触发。使用确定的合成输入，禁止使用真实个人资料或外部依赖。操作 click、fill、press（仅 Enter/Escape/Tab/ArrowDown/ArrowUp）、select，末步必须断言 draw、drawsingle、drawempty、visible、hidden、disabled、text（包含可见文本）、value（输入值相等）。每步只写 op、selector、value。value 一律使用 JSON 字符串，数字也要加双引号；click、visible、hidden、disabled 的 value 用空字符串。CSS 属性优先使用单引号避免 JSON 转义错误。covers 为整数数组，从 1 编号。避免重复步骤，优先生成简短、完整的测试计划，禁止在 JSON 前后添加说明。"#,
     );
     let clauses = json!(t.board)
         .as_array()
@@ -214,6 +215,9 @@ impl Task {
         if self.suite.cases.is_empty() {
             self.suite.cases = plan(db, self).await?;
             self.log(&format!("已生成 {} 条测试用例", self.suite.cases.len()));
+            return Ok(());
+        }
+        if self.model_role() == 6 && self.revise_draw_plan(db).await? {
             return Ok(());
         }
         if let Some(agent) = self.suite.triage.role {

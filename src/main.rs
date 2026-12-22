@@ -527,13 +527,16 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
     Ok(())
 }
 async fn resume_technical_checks(db: &Db) -> Result<(), tokio_postgres::Error> {
+    let requested = std::env::var("LUNA_RECHECK_TASK")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok());
     let rows = db
         .query(
             "SELECT t.id,a.id,a.username,a.role_id,r.platforms FROM tasks t
         JOIN conversations c ON t.conversation_id=c.id JOIN accounts a ON a.id=c.owner_id
         JOIN platform_roles r ON r.id=a.role_id WHERE c.deleted_at IS NULL AND a.enabled
-        AND t.body->>'status'='waiting' AND t.body#>>'{suite,triage,role}'='0'",
-            &[],
+        AND ((t.body->>'status'='waiting' AND t.body#>>'{suite,triage,role}'='0') OR t.id=$1)",
+            &[&requested],
         )
         .await?;
     for row in rows {
@@ -549,14 +552,24 @@ async fn resume_technical_checks(db: &Db) -> Result<(), tokio_postgres::Error> {
         let Ok(mut t) = load(db, me.id, row.get(0)).await else {
             continue;
         };
-        if !t.resume_technical_check() {
-            continue;
-        }
         if let Some(module) = t.module_id {
             let Ok(ctx) = modules::business_context(db, &me, module).await else {
                 continue;
             };
             t.module_context = Some(ctx);
+        }
+        if !t.resume_technical_check() {
+            if requested != Some(t.id) {
+                continue;
+            }
+            match t.resume_draw_conflict(db).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(reason) => {
+                    eprintln!("任务 #{} 无法恢复检查：{reason}", t.id);
+                    continue;
+                }
+            }
         }
         if save(db, me.id, &mut t).await.is_ok() {
             tokio::spawn(run(db.clone(), me.id, t));
