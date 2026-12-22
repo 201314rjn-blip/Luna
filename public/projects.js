@@ -42,22 +42,27 @@ const projects = (() => {
     businessModule(t.module_id)?.releases?.find((f) => f.id === featureId(t));
   const label = (t) =>
     release(t)?.label || t.feature_name || t.title || "未命名需求";
+  // The chat panel and the task board must agree on what is ready to ship.
+  function releaseState(t) {
+    if (t.live_pin === t.id || release(t)?.build === t.id) return "live";
+    if (t.git?.rejected) return "rejected";
+    if (t.git?.merged) return "history";
+    if (
+      t.build?.sha256 &&
+      t.git?.commit &&
+      t.git.approved === t.git.commit &&
+      t.qa_digest === t.build.sha256 &&
+      t.beta_pin === t.id &&
+      t.verified === t.build.sha256
+    )
+      return "approved";
+    return "acceptance";
+  }
   function stage(t) {
-    if (t.status === "done") {
-      if (t.live_pin === t.id || release(t)?.build === t.id) return 7;
-      if (t.git?.rejected) return 8;
-      if (t.git?.merged) return 11;
-      if (
-        t.build &&
-        t.git?.commit &&
-        t.git.approved === t.git.commit &&
-        t.qa_digest === t.build.sha256 &&
-        t.beta_pin === t.id &&
-        t.verified === t.build.sha256
-      )
-        return 6;
-      return 5;
-    }
+    if (t.status === "done")
+      return { live: 7, rejected: 8, history: 11, approved: 6, acceptance: 5 }[
+        releaseState(t)
+      ];
     if (t.status !== "running")
       return (
         {
@@ -417,5 +422,5 @@ const projects = (() => {
     } else return;
     render();
   });
-  return { view, restore };
+  return { view, restore, releaseState };
 })();

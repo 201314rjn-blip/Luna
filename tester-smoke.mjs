@@ -42,6 +42,37 @@ try {
   assert.match(await page.innerText(".diagnoses"), /功能缺陷.*边界/s);
   await page.locator(".reviewBoard .sealed summary").last().click();
   assert.match(await page.innerText(".messages"), /非所有者读取拦截/);
+  const panel = page.locator("#plan");
+  assert.equal(
+    await panel.locator(".meter").getAttribute("aria-valuenow"),
+    "70",
+  );
+  assert.equal(
+    await panel.locator(".deliveryCount").nth(2).innerText(),
+    "2 / 2",
+  );
+  assert.equal(
+    await panel.locator(".deliveryCount").nth(3).innerText(),
+    "7 / 7",
+  );
+  assert.match(await panel.innerText(), /REQ-\d{4}-\d{3,}/);
+  await page.click("#showReport");
+  assert.match(await page.innerText("dialog .sealed[open]"), /7 \/ 7 通过/);
+  await page.click("dialog .close");
+  await page.click("#summary");
+  assert.match(await page.innerText("#detail"), /最终方案/);
+  await page.click("dialog .close");
+  await panel.getByText("立即验收").click();
+  await page.click('[data-review="beta_fail"]');
+  await panel.getByText("重新验收").click();
+  await page.click('[data-review="beta_pass"]');
+  await panel.getByText("前往发布").waitFor();
+  assert.equal(
+    await panel.locator(".meter").getAttribute("aria-valuenow"),
+    "85",
+  );
+  await panel.getByText("前往发布").click();
+  await page.waitForSelector("#release-" + t.id);
   console.log("Regression and version binding OK");
 } finally {
   await browser.close();
