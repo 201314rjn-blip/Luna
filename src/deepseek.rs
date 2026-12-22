@@ -153,11 +153,34 @@ pub async fn model(
     }
     super::agents::call(db, t.model_role(), body, None).await
 }
+fn usage(result: &Value) -> Option<i64> {
+    let u = &result["usage"];
+    u["total_tokens"]
+        .as_u64()
+        .or_else(|| {
+            u["prompt_tokens"]
+                .as_u64()?
+                .checked_add(u["completion_tokens"].as_u64()?)
+        })?
+        .try_into()
+        .ok()
+}
+fn retry_delay(header: &str) -> Option<Duration> {
+    header.parse().map(Duration::from_secs).ok().or_else(|| {
+        Some(
+            httpdate::parse_http_date(header)
+                .ok()?
+                .duration_since(std::time::SystemTime::now())
+                .unwrap_or_default(),
+        )
+    })
+}
 pub async fn request(
     key: &str,
     body: &Value,
     timeout: u64,
     tokens: &mut Option<i64>,
+    retry_after: &mut Option<Duration>,
 ) -> Result<String, String> {
     if key.is_empty() {
         return Err("未配置 DeepSeek 密钥".into());
@@ -168,8 +191,13 @@ pub async fn request(
         .timeout(Duration::from_secs(timeout))
         .build()
         .map_err(|_| "无法初始化 HTTPS 客户端")?;
+    let url = "https://api.deepseek.com/chat/completions";
+    #[cfg(test)]
+    let url = super::agents::outages::LOCAL
+        .try_with(Clone::clone)
+        .unwrap_or_else(|_| url.to_owned());
     let response = client
-        .post("https://api.deepseek.com/chat/completions")
+        .post(url)
         .bearer_auth(key.trim())
         .json(body)
         .send()
@@ -183,6 +211,13 @@ pub async fn request(
         })?;
     let status = response.status();
     if !status.is_success() {
+        if status.as_u16() == 429 || status.as_u16() == 503 {
+            *retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(retry_delay);
+        }
         let message = match status.as_u16() {
             401 | 403 => "请检查密钥和访问权限",
             402 => "账户余额不足",
@@ -190,6 +225,9 @@ pub async fn request(
             500..=599 => "服务暂时不可用，请稍后重试",
             _ => "请求失败，请检查输入和模型配置",
         };
+        if let Ok(result) = response.json::<Value>().await {
+            *tokens = usage(&result);
+        }
         return Err(format!("DeepSeek {} · {message}", status.as_u16()));
     }
     let result = response.json::<Value>().await.map_err(|e| {
@@ -199,7 +237,8 @@ pub async fn request(
             "DeepSeek 响应格式异常"
         }
     })?;
-    *tokens = result["usage"]["total_tokens"].as_i64();
+
+    *tokens = usage(&result);
     parse(
         &result,
         body["max_tokens"].as_u64().ok_or("缺少输出长度配置")?,
@@ -209,6 +248,16 @@ pub async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recover_usage_and_delay() {
+        assert_eq!(
+            usage(&json!({"usage":{"prompt_tokens":2,"completion_tokens":3}})),
+            Some(5)
+        );
+        assert_eq!(usage(&json!({})), None);
+        assert_eq!(retry_delay("2"), Some(Duration::from_secs(2)));
+        assert_eq!(retry_delay("invalid"), None);
+    }
     #[test]
     fn butler_uses_plain_text_without_developer_source() {
         let t = Task {

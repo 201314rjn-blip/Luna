@@ -10,6 +10,7 @@ const agentHub = (() => {
     return {
       count,
       ok,
+      missing: count - sum("measured"),
       ratio: count ? Math.round((100 * ok) / count) + "%" : "—",
       tokens: sum("measured") ? sum("tokens").toLocaleString() : "—",
     };
@@ -49,10 +50,10 @@ const agentHub = (() => {
      const ms = n
        ? Math.round(timed.reduce((s, r) => s + r.ms * r.count, 0) / n) + " ms"
        : "—";
-     return `<div class="ahLine"><span>${esc(name(x.model))} · ${x.kind}</span><span>成功 ${totals.ok} / ${totals.count} · 平均 ${ms}</span></div>`;
+     return `<div class="ahLine"><span>${esc(name(x.model))} · ${x.kind}</span><span>成功 ${totals.ok} / ${totals.count} · ${totals.tokens} Token · 平均 ${ms}</span></div>`;
    })
    .join("")}
- <p>按北京时间统计请求。未成功包含失败、未完成和中断。Token 仅累计模型返回的用量，本机 Codex 暂无用量数据。</p>`;
+ <p>按北京时间统计请求。未成功包含失败、未完成和中断。Token 仅累计已返回的用量。${summary.missing ? `有 ${summary.missing} 次未返回用量，实际消耗未知。` : ""}</p>`;
   }
   function show(box) {
     dirty = false;
@@ -90,7 +91,11 @@ const agentHub = (() => {
    )
    .join("")}</select></label>
  ${fields.map(([k, label, min, max]) => `<label>${label}<input type="number" data-limit="${k}" required min="${min}" max="${max}" value="${p[k]}"></label>`).join("")}</div>
- <p>主模型与密钥请在「模型配置」维护。网络、超时、限流等临时故障按设置重试，主模型最终失败时尝试备用模型一次。DeepSeek 模型共用此角色的密钥。</p>
+ <div id="ahBackup" ${data.models.includes(p.fallback) ? "" : "hidden"}>
+ <label>备用 DeepSeek API 密钥（可选）<input id="ahBackupKey" type="password" autocomplete="new-password" maxlength="512" placeholder="${r.hasBackupKey ? "已单独配置，留空保留" : "默认使用角色密钥"}"></label>
+ ${r.hasBackupKey ? '<label class="ahSwitch"><input type="checkbox" id="ahClearBackup">清除独立密钥，改用角色密钥</label>' : ""}
+ <p>要在主账户余额不足时继续调用，请使用另一有余额账户的密钥。取消 DeepSeek 备用模型并保存会清除独立密钥。</p></div>
+ <p>在「模型配置」维护主模型与密钥。网络中断和限流按设置重试。余额不足或服务端要求等待超过 30 秒时跳过重试。主模型失败后最多调用一次备用模型。</p>
  ${selected === 5 ? "<p>启用跨服务备用模型后，评审内容可能发送至另一服务。Codex 使用本机登录凭据。</p>" : ""}
  <p>预算为该角色所有用户共享，0 表示不限。每次请求含重试、备用及连接测试均计入，每日北京时间零点重置。并发达到上限时排队。</p>
  </section>
@@ -117,6 +122,8 @@ const agentHub = (() => {
         $("#ahMessage").textContent = "有未保存的更改";
       };
       box.onchange = (e) => {
+        if (e.target.id === "ahFallback")
+          $("#ahBackup").hidden = !data.models.includes(e.target.value);
         if (e.target.id === "ahPeriod") {
           period = e.target.value;
           $("#ahStats").innerHTML = stats();
@@ -182,7 +189,15 @@ const agentHub = (() => {
           const res = await fetch("/api/agents", {
             method: "POST",
             headers: accountHeaders(),
-            body: JSON.stringify({ role: selected, revision, settings }),
+            body: JSON.stringify({
+              role: selected,
+              revision,
+              settings,
+              backup_key: $("#ahBackup").hidden
+                ? ""
+                : $("#ahBackupKey").value.trim(),
+              clear_backup: !!$("#ahClearBackup")?.checked,
+            }),
           });
           if (!res.ok)
             throw Error(

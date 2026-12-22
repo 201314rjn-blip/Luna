@@ -36,6 +36,7 @@ try {
   await p.uncheck("#ahEnabled");
   await p.uncheck('[data-grant="Git 提交"]');
   await p.selectOption("#ahFallback", "deepseek-v4-pro");
+  await p.fill("#ahBackupKey", "test-only-backup");
   for (const [k, v] of Object.entries({
     parallel: 1,
     retries: 2,
@@ -45,6 +46,9 @@ try {
     await p.fill('[data-limit="' + k + '"]', String(v));
   await save();
   const changed = await read();
+  assert.equal(changed.hasBackupKey, true);
+  assert.ok(!JSON.stringify(changed).includes("test-only-backup"));
+  assert.equal(await p.inputValue("#ahBackupKey"), "");
   assert.equal(changed.ver, original.ver + 1);
   assert.equal(changed.settings.enabled, false);
   assert.equal(changed.settings.budget, 55);
@@ -71,6 +75,7 @@ try {
     await p.fill('[data-limit="' + k + '"]', String(original.settings[k]));
   await save();
   const restored = await read();
+  assert.equal(restored.hasBackupKey, false);
   assert.equal(restored.ver, original.ver + 2);
   assert.deepEqual(restored.settings, original.settings);
   await p.setViewportSize({ width: 390, height: 800 });

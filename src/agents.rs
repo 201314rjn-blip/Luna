@@ -5,6 +5,8 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+#[cfg(test)]
+pub(crate) mod outages;
 const DUTIES: [&str; 7] = [
     "理解用户意图，分派职责并协调争议",
     "整理需求，核对业务规则并参与评审",
@@ -105,6 +107,7 @@ const NAMES: [&str; 7] = [
 ];
 pub async fn init(db: &Client) -> Result<(), tokio_postgres::Error> {
     db.batch_execute("CREATE TABLE IF NOT EXISTS agent_rules(role integer PRIMARY KEY REFERENCES role_models(role_id), revision integer NOT NULL DEFAULT 1,ver integer NOT NULL DEFAULT 1,settings jsonb NOT NULL);
+ ALTER TABLE agent_rules ADD COLUMN IF NOT EXISTS backup_key text;
  CREATE TABLE IF NOT EXISTS agent_prompts(role integer REFERENCES agent_rules(role),ver integer,duty text NOT NULL,prompt text NOT NULL,author text NOT NULL,created timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(role,ver));
  CREATE TABLE IF NOT EXISTS agent_calls(id bigserial PRIMARY KEY,role integer NOT NULL,model text NOT NULL,kind text NOT NULL,ver integer NOT NULL,started timestamptz NOT NULL DEFAULT now(),day date NOT NULL DEFAULT ((now() AT TIME ZONE 'Asia/Shanghai')::date),status text NOT NULL DEFAULT '中断',elapsed bigint,tokens bigint);
  CREATE INDEX IF NOT EXISTS agent_day ON agent_calls(day,role);").await?;
@@ -163,9 +166,9 @@ pub async fn acquire(db: &Client, i: usize) -> Result<Slot, String> {
 pub async fn list(State(db): State<Db>, Extension(me): Extension<Member>) -> Api<Json<Value>> {
     me.admin()?;
     let rows=db.query("SELECT a.role,a.revision,a.ver,a.settings,m.model,
- (SELECT json_agg(json_build_object('ver',ver,'duty',duty,'prompt',prompt,'author',author,'time',extract(epoch from created)*1000) ORDER BY ver DESC) FROM agent_prompts p WHERE p.role=a.role)
+ (SELECT json_agg(json_build_object('ver',ver,'duty',duty,'prompt',prompt,'author',author,'time',extract(epoch from created)*1000) ORDER BY ver DESC) FROM agent_prompts p WHERE p.role=a.role),a.backup_key IS NOT NULL
  FROM agent_rules a JOIN role_models m ON m.role_id=a.role ORDER BY a.role",&[]).await.map_err(|_|err(ERROR))?;
-    let roles:Vec<_>=rows.iter().map(|r|{let i=r.get::<_,i32>(0) as usize;json!({"role":i,"revision":r.get::<_,i32>(1),"ver":r.get::<_,i32>(2),"settings":r.get::<_,Value>(3),"model":r.get::<_,String>(4),"history":r.get::<_,Value>(5),"actions":ACTIONS[i],"running":RUNNING[i].load(Ordering::Relaxed)})}).collect();
+    let roles:Vec<_>=rows.iter().map(|r|{let i=r.get::<_,i32>(0) as usize;json!({"role":i,"revision":r.get::<_,i32>(1),"ver":r.get::<_,i32>(2),"settings":r.get::<_,Value>(3),"model":r.get::<_,String>(4),"history":r.get::<_,Value>(5),"hasBackupKey":r.get::<_,bool>(6),"actions":ACTIONS[i],"running":RUNNING[i].load(Ordering::Relaxed)})}).collect();
     let stats=db.query("SELECT json_build_object('role',role,'model',model,'kind',kind,'count',count(*),'ok',count(*) FILTER(WHERE status='成功'),'ms',round(avg(elapsed)),'tokens',sum(tokens),'measured',count(tokens),'last',extract(epoch from max(started))*1000,'today',day=(now() AT TIME ZONE 'Asia/Shanghai')::date)
  FROM agent_calls WHERE day>=(now() AT TIME ZONE 'Asia/Shanghai')::date-6 GROUP BY role,model,kind,day ORDER BY max(started) DESC",&[]).await.map_err(|_|err("统计读取失败"))?.iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
     Ok(Json(
@@ -177,6 +180,10 @@ pub struct Change {
     role: usize,
     revision: i32,
     settings: Rules,
+    #[serde(default)]
+    backup_key: String,
+    #[serde(default)]
+    clear_backup: bool,
 }
 pub async fn save(
     State(db): State<Db>,
@@ -192,10 +199,15 @@ pub async fn save(
     let (primary, _, _) = config::resolve(&db, i as i32).await.map_err(err)?;
     let p = change.settings;
     p.validate(i, &primary).map_err(err)?;
+    let key = change.backup_key.trim();
+    let clear = change.clear_backup || !config::MODELS.contains(&p.fallback.as_str());
+    if !key.is_empty() && (clear || key.len() > 512 || !key.bytes().all(|b| b.is_ascii_graphic())) {
+        return Err(err("请检查备用模型与密钥设置"));
+    }
     let row=db.query_opt("WITH changed AS (
- UPDATE agent_rules SET settings=$1,revision=revision+1,ver=ver+CASE WHEN settings->>'prompt'<>$2 OR settings->>'duty'<>$3 THEN 1 ELSE 0 END WHERE role=$4 AND revision=$5 RETURNING role,ver),
+ UPDATE agent_rules SET settings=$1,backup_key=CASE WHEN $7 THEN NULL ELSE COALESCE(NULLIF($8,''),backup_key) END,revision=revision+1,ver=ver+CASE WHEN settings->>'prompt'<>$2 OR settings->>'duty'<>$3 THEN 1 ELSE 0 END WHERE role=$4 AND revision=$5 RETURNING role,ver),
  archived AS (INSERT INTO agent_prompts(role,ver,prompt,duty,author) SELECT role,ver,$2,$3,$6 FROM changed ON CONFLICT DO NOTHING) SELECT ver FROM changed",
- &[&json!(p),&p.prompt,&p.duty,&(i as i32),&change.revision,&me.name]).await.map_err(|_|err("保存 Agent 设置失败"))?;
+ &[&json!(p),&p.prompt,&p.duty,&(i as i32),&change.revision,&me.name,&clear,&key]).await.map_err(|_|err("保存 Agent 设置失败"))?;
     if row.is_none() {
         return Err(err("设置已更新，请刷新后重试"));
     }
@@ -272,6 +284,7 @@ pub async fn call(
     let fallback = !probe && !p.fallback.is_empty() && p.fallback != primary;
     let mut retry = 0;
     let mut backup = false;
+    let mut primary_error = String::new();
     loop {
         let (model, kind) = if probe {
             (&primary, "连接测试")
@@ -292,6 +305,30 @@ pub async fn call(
         } else {
             p.timeout
         };
+        let alternate: Option<String> = if backup && model != codex::MODEL {
+            db.query_one(
+                "SELECT backup_key FROM agent_rules WHERE role=$1 AND settings->>'fallback'=$2",
+                &[&(i as i32), model],
+            )
+            .await
+            .map_err(|_| ERROR)?
+            .get(0)
+        } else {
+            None
+        };
+        let active_key = alternate.as_deref().unwrap_or(&key);
+        if model != codex::MODEL
+            && active_key.is_empty()
+            && !(cfg!(test) && body.get("_mock").is_some())
+        {
+            if fallback && !backup {
+                primary_error = "未配置 DeepSeek 密钥".into();
+                backup = true;
+                continue;
+            }
+            return Err("未配置 DeepSeek 密钥".into());
+        }
+        let mut retry_after = None;
         let id = reserve(db, i, model, kind, ver, current.budget).await?;
         let start = Instant::now();
         let mut tokens = None;
@@ -321,7 +358,7 @@ pub async fn call(
                     codex::run(prompt.clone(), secs).await
                 }
             } else {
-                deepseek::request(&key, &body, secs, &mut tokens).await
+                deepseek::request(active_key, &body, secs, &mut tokens, &mut retry_after).await
             }
         })
         .await
@@ -335,14 +372,26 @@ pub async fn call(
         .map_err(|_| "保存调用统计失败")?;
         match result {
             Ok(s) => return Ok(s),
-            Err(e) if !probe && !backup && retry < p.retries && transient(&e) => {
+            Err(e)
+                if !probe
+                    && !backup
+                    && retry < p.retries
+                    && transient(&e)
+                    && retry_after.is_none_or(|d| d <= Duration::from_secs(30)) =>
+            {
                 retry += 1;
-                tokio::time::sleep(Duration::from_millis(400 << retry)).await;
+                tokio::time::sleep(
+                    Duration::from_millis(400 << retry).max(retry_after.unwrap_or_default()),
+                )
+                .await;
             }
-            Err(_) if fallback && !backup => backup = true,
+            Err(e) if fallback && !backup => {
+                primary_error = e;
+                backup = true;
+            }
             Err(e) => {
                 return Err(if backup {
-                    format!("主模型及备用模型调用失败 · {e}")
+                    format!("主模型失败 · {primary_error}；备用模型失败 · {e}")
                 } else {
                     e
                 });
@@ -404,6 +453,8 @@ async fn agent_limits() {
             Extension(admin.clone()),
             Json(Change {
                 role: 1,
+                backup_key: String::new(),
+                clear_backup: false,
                 revision,
                 settings,
             }),
