@@ -47,6 +47,8 @@ struct Check {
     reason: String,
     #[serde(default, deserialize_with = "optional_change")]
     change: String,
+    #[serde(default)]
+    user_question: Option<String>,
 }
 fn optional_change<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
@@ -109,6 +111,66 @@ fn summary(items: &[Item]) -> String {
     }
     format!("{s}\n验收条件\n{}", items[6].clause)
 }
+pub(super) const QUESTION_RULES: &str = "user_question 是总指挥直接发给用户的一句简短提问，使用用户的语言。只问需要用户决定的实际行为，先点明使用场景，再用日常用语说清不同选择会看到的结果，例如‘库存正好用完时，你希望仍能提交订单，还是提示缺货并阻止提交？’。不要复述技术原因、代码、字段、报错或内部分工，不让用户排查技术问题。不凭空增加限制，不替用户决定。";
+
+pub(super) fn plain_question(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let lower = text.to_lowercase();
+    let internal = [
+        "json",
+        "http",
+        "selector",
+        "locator",
+        "timeout",
+        "playwright",
+        "sql",
+        "stack",
+        "error",
+        "css",
+        "undefined",
+        "assert",
+        "api",
+        "traceback",
+        "用例",
+        "断言",
+        "定位器",
+        "选择器",
+        "报错",
+        "堆栈",
+        "接口",
+        "数据库",
+        "第几轮",
+        "技术官",
+        "副指挥",
+        "总指挥",
+        "代码",
+        "字段",
+        "超时",
+        "失败原因",
+        "`",
+        "{",
+        "<",
+        "#",
+        "\\",
+        "/",
+    ];
+    (text.chars().count() <= 180
+        && text.ends_with(['？', '?'])
+        && !internal.iter().any(|x| lower.contains(x)))
+    .then_some(text)
+}
+
+fn decision_hint(dimension: &str) -> &'static str {
+    match dimension {
+        "数据安全" => "哪些人可以查看或修改这些内容？",
+        "异常处理" => "无法完成操作时，你希望页面怎样提醒你？",
+        "用户体验" => "你希望这个功能用起来是什么样的？",
+        "需求完整性" => "这次最需要完成哪些事情，哪些可以先不做？",
+        "业务合理性" => "在什么情况下允许继续操作，什么时候应该停下来？",
+        "技术可行性" => "你最需要保留的使用效果是什么？",
+        _ => "完成操作后，你希望看到什么结果？可以举个例子吗？",
+    }
+}
 impl Task {
     pub fn review_prompt(&self) -> String {
         if self.board.is_empty() {
@@ -128,6 +190,13 @@ impl Task {
                 "副指挥。核对副总指挥提出的具体风险，采纳有依据的修改；若意见与用户原意冲突，说明依据并给出改进"
             }
         };
+        let question_rules = if self.model_role() == 0 {
+            format!(
+                "总指挥例外：每个检查项另加 user_question 字符串。已有待答问题或决定询问时必填，否则留空。{QUESTION_RULES}"
+            )
+        } else {
+            String::new()
+        };
         let open: Vec<_> = self
             .board
             .iter()
@@ -135,7 +204,7 @@ impl Task {
             .map(|i| &i.dimension)
             .collect();
         format!(
-            "你是 Luna {role}。对照原始需求和全案检查一致性，不添加无关功能。仅对 {} 各返回一条，禁止修改锁定项。即使只有一项也须用 checks 数组包裹，dimension 原样复制待审维度名。只允许这四个字符串字段，不返回协调说明、intent、reply 或其他字段。仅输出 JSON {{\"checks\":[{{\"dimension\":\"维度原名\",\"decision\":\"通过\",\"reason\":\"具体审查依据\",\"change\":\"\"}}]}}。decision 只能为通过、修订、询问。按用户明确要求、已锁定条款、可实现性依次核对。reason 指出条款依据及影响，不杜撰用户决定。合理时直接通过，不因措辞偏好修订。缺少授权或需改变交付范围时必须询问。修订时 change 必须是该项完整新条款，保留正确部分。其余 change 为空字符串。需要用户决定时选询问，reason 写出具体问题和选项。每条简明扼要，不重复提问已解决的问题。",
+            "你是 Luna {role}。对照原始需求和全案检查一致性，不添加无关功能。仅对 {} 各返回一条，禁止修改锁定项。即使只有一项也须用 checks 数组包裹，dimension 原样复制待审维度名。默认只允许这四个字符串字段，不返回协调说明、intent、reply 或其他字段。仅输出 JSON {{\"checks\":[{{\"dimension\":\"维度原名\",\"decision\":\"通过\",\"reason\":\"具体审查依据\",\"change\":\"\"}}]}}。decision 只能为通过、修订、询问。按用户明确要求、已锁定条款、可实现性依次核对。reason 指出条款依据及影响，不杜撰用户决定。合理时直接通过，不因措辞偏好修订。缺少授权或需改变交付范围时必须询问。修订时 change 必须是该项完整新条款，保留正确部分。其余 change 为空字符串。需要用户决定时选询问，reason 写出具体问题和选项。每条简明扼要，不重复提问已解决的问题。{question_rules}",
             json!(open)
         )
     }
@@ -228,6 +297,7 @@ impl Task {
         let mut board = self.board.clone();
         let changed = checks.iter().any(|c| c.decision == "修订");
         let mut lines = vec![];
+        let mut questions = Vec::new();
         for (item, c) in board.iter_mut().filter(|i| !i.locked).zip(checks) {
             let mut opinion = format!("{} · {}", c.decision, c.reason.trim());
             if c.decision == "修订" {
@@ -242,6 +312,17 @@ impl Task {
                 item.disputed = true;
             }
             lines.push(format!("- {} · {opinion}", item.dimension));
+            if chief && !item.question.is_empty() {
+                let q = c
+                    .user_question
+                    .as_deref()
+                    .and_then(plain_question)
+                    .or_else(|| plain_question(&item.question))
+                    .unwrap_or_else(|| decision_hint(&item.dimension));
+                if !questions.iter().any(|s| s == q) {
+                    questions.push(q.to_owned());
+                }
+            }
             if chief {
                 item.chief = opinion;
             } else {
@@ -292,30 +373,16 @@ impl Task {
                 self.decide_proposal(None)?;
             }
         } else if wait {
-            self.status = "waiting".into();
-            let questions = self
-                .board
-                .iter()
-                .filter(|i| !i.locked)
-                .map(|i| {
-                    format!(
-                        "- {}：{}",
-                        i.dimension,
-                        if i.question.is_empty() {
-                            &i.clause
-                        } else {
-                            &i.question
-                        }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            self.say(
-                false,
-                &format!(
-                    "**请确认剩余争议**\n{questions}\n请在下方说明你的决定，已锁定条款保持不变。"
-                ),
-            );
+            if questions.is_empty() {
+                for item in self.board.iter().filter(|i| !i.locked) {
+                    questions.push(
+                        plain_question(&item.question)
+                            .unwrap_or_else(|| decision_hint(&item.dimension))
+                            .to_owned(),
+                    );
+                }
+            }
+            self.ask_decision(&questions.join("\n\n"));
         }
         Ok(())
     }

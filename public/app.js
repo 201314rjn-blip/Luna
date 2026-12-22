@@ -201,9 +201,9 @@ function progressOf(t) {
     : phase + "第 " + (completed + 1) + " 步，共 " + total + " 步";
   const current =
     (t.review || t.suite?.triage?.role === 0) && t.status === "waiting"
-      ? "请回复剩余争议事项"
+      ? "请告诉我你希望怎样处理"
       : t.review?.coordinate
-        ? "总指挥协调争议"
+        ? "总指挥正在核对你的需求"
         : t.status === "confirming"
           ? "请确认方案 V" + t.proposal_no + " 后开始拆分"
           : done
@@ -696,11 +696,11 @@ document.addEventListener("click", (e) => {
 
 function composer(t) {
   if (t?.suite?.triage?.role === 0 && t.status === "waiting")
-    return `<form class="composer"><textarea rows="2" maxlength="3500" aria-label="回复测试争议" placeholder="说明预期结果，交给总指挥继续协调…">${esc(draft)}</textarea><div class="tools"><span class="reviewHint">澄清后继续处理并回归测试</span><span class="spacer"></span><button class="send" type="submit" aria-label="提交说明" disabled>${icon("arrow-up")}</button></div></form>`;
+    return `<form class="composer"><textarea rows="2" maxlength="3500" aria-label="回复测试争议" placeholder="说说你希望看到的结果…">${esc(draft)}</textarea><div class="tools"><span class="reviewHint">回复后我会继续检查</span><span class="spacer"></span><button class="send" type="submit" aria-label="提交说明" disabled>${icon("arrow-up")}</button></div></form>`;
   if (t?.review && t.status === "waiting")
     return `<form class="composer">
-<textarea rows="2" maxlength="3500" aria-label="回复争议事项" placeholder="请说明你的业务决定，提交后将重新复核…">${esc(draft)}</textarea>
-<div class="tools"><span class="reviewHint">复核后由你确认开发</span><span class="spacer"></span><button class="send" type="submit" aria-label="提交决定" disabled>${icon("arrow-up")}</button></div></form>`;
+<textarea rows="2" maxlength="3500" aria-label="回复争议事项" placeholder="直接告诉我你的选择，也可以提出其他想法…">${esc(draft)}</textarea>
+<div class="tools"><span class="reviewHint">我会按你的选择更新方案，再请你确认</span><span class="spacer"></span><button class="send" type="submit" aria-label="提交决定" disabled>${icon("arrow-up")}</button></div></form>`;
   if (hasPlan(t) && ["running", "paused", "pausing"].includes(t.status))
     return `<form class="composer drafting">
     <textarea rows="1" maxlength="3500" aria-label="补充需求草稿" placeholder="记录补充需求，任务结束后可发送…">${esc(draft)}</textarea>
@@ -865,7 +865,7 @@ function testReport(t) {
   const suite = t.suite;
   if (!suite?.reports.length && !suite?.triage?.events?.length) return "";
   return `<section class="reviewBoard" aria-label="测试报告"><div class="reviewHeading">Luna 测试官 · 测试报告<span>${suite.cases.length} 条用例</span></div>
-${suite.triage?.events?.length ? `<details class="diagnoses" ${t.status === "waiting" ? "open" : ""}><summary>失败分析与处理记录<span>${suite.triage.events.length} 条</span></summary><div>${suite.triage.events.map((e) => `<p><b>${e.round ? "第 " + e.round + " 轮" : "环境检查"} · ${roles[e.agent]}</b>${esc(e.detail)}</p>`).join("")}</div></details>` : ""}
+${suite.triage?.events?.length ? `<details class="diagnoses"><summary>失败分析与处理记录<span>${suite.triage.events.length} 条</span></summary><div>${suite.triage.events.map((e) => `<p><b>${e.round ? "第 " + e.round + " 轮" : "环境检查"} · ${roles[e.agent]}</b>${esc(e.detail)}</p>`).join("")}</div></details>` : ""}
 ${suite.reports
   .map((r, i) => {
     const passed = r.results.filter((x) => x.ok).length;
@@ -927,15 +927,17 @@ function chat(t) {
   const header = threadHeader(t);
   if (!t)
     return `<article class="card chat">${header}<div class="startChat"><div class="welcome"><h3>你好，我是 Luna</h3><p>今天想和团队一起做点什么？</p></div>${composer()}${ongoing()}</div></article>`;
-  const rows = t.chat.map(
-    (
-      m,
-      i,
-    ) => `<div class="message ${m.user ? "mine" : m.agent === 0 ? "handoff" : ""}" aria-label="${m.user ? "我" : "Luna " + roles[m.agent ?? 0]}">
+  const diagnostics = new Set(t.suite?.triage?.events?.map((e) => e.detail));
+  const rows = t.chat.map((m, i) =>
+    !m.user && diagnostics.has(m.text)
+      ? ""
+      : `<div class="message ${m.user ? "mine" : m.agent === 0 ? "handoff" : ""}" aria-label="${m.user ? "我" : "Luna " + roles[m.agent ?? 0]}">
  ${m.user ? "" : speaker(m.agent ?? 0, m.agent === 0 ? 24 : 34)}<div class="bubble${m.user ? "" : " reply"}">${m.user ? esc(m.text) : replyText(m.text) + lookupSources(m)}</div>
  <div class="options"><button type="button" data-copy="${i}" aria-label="复制消息" title="复制消息">${icon("copy")}</button><time>${time(m.time)}</time></div>
  </div>`,
   );
+  const deciding =
+    t.status === "waiting" && (t.review || t.suite?.triage?.role === 0);
   const pending = t.status === "confirming";
   let messages = pending
     ? rows.slice(0, t.review_start).join("") +
@@ -955,6 +957,29 @@ function chat(t) {
         rows.slice(end).join("");
     }
   }
+  if (deciding) {
+    // Older tasks may contain raw review notes as their last message.
+    const last = t.chat.at(-1);
+    const question = last?.decision_prompt
+      ? rows.at(-1)
+      : `<div class="message handoff" aria-label="Luna 总指挥">${speaker(0, 24)}<div class="bubble reply">我想确认一下，完成这项操作后，你希望看到什么结果？可以举个例子。</div></div>`;
+    messages =
+      rows
+        .slice(0, -1)
+        .filter((_, i) => t.chat[i].user || t.chat[i].decision_prompt)
+        .join("") + question;
+  } else if (t.review && !pending && t.review_start != null) {
+    messages =
+      rows.slice(0, t.review_start).join("") +
+      rows
+        .slice(t.review_start)
+        .filter(
+          (_, i) =>
+            t.chat[t.review_start + i].user ||
+            t.chat[t.review_start + i].decision_prompt,
+        )
+        .join("");
+  }
   let bottom;
   if (t.status === "done") {
     const next = progressOpen ? "" : deliveryActions(t, deliveryOf(t));
@@ -969,7 +994,7 @@ function chat(t) {
       ? `<button id="summary" class="planLink">${icon("file-text")}${t.at >= 2 ? "查看最终方案" : "查看需求草稿"}${t.proposal_no && t.at >= 2 ? " · V" + t.proposal_no : ""}${icon("chevron-right")}</button>`
       : "";
   const controls = inline && hasPlan(t) && progressOpen ? taskControls(t) : "";
-  return `<article class="card chat">${header}<div class="messages" role="log">${messages}${testReport(t)}${activeSpeaker(t)}
+  return `<article class="card chat">${header}<div class="messages" role="log">${messages}${deciding ? "" : testReport(t)}${activeSpeaker(t)}
  ${t.error && t.status === "failed" ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试</button>' : ""}${hasPlan(t) && inline && progressOpen ? timeline(t, true) : ""}</div>${controls ? `<div class="compactControls">${plan}${controls}</div>` : plan}${progressOpen || !hasPlan(t) ? "" : progressBrief(t)}${bottom}</article>`;
 }
 document.addEventListener("click", async (e) => {
@@ -1535,7 +1560,15 @@ function render() {
   const inlinePlan = $(".messages .progress");
   if (savedPanel && !inlinePlan && $("#plan .scroll"))
     $("#plan .scroll").scrollTop = savedPanel;
-  if ($(".messages .proposal")) {
+  if (
+    $(".messages") &&
+    t?.status === "waiting" &&
+    (t.review || t.suite?.triage?.role === 0)
+  ) {
+    $(".messages .message.handoff:last-of-type")?.scrollIntoView({
+      block: "center",
+    });
+  } else if ($(".messages .proposal")) {
     if (proposalScroll !== null) $(".messages").scrollTop = proposalScroll;
     else $(".messages .proposal").scrollIntoView({ block: "start" });
   } else if (inlinePlan) {

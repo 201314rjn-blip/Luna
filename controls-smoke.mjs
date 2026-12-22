@@ -59,8 +59,19 @@ try {
   const waiting = await task();
   assert.equal(waiting.status, "waiting");
   assert.equal(waiting.git.branch, "");
-  assert.equal(await page.locator(".reviewBoard .sealed").count(), 6);
-  assert.match(await page.innerText(".reviewBoard .contested"), /游客可见/);
+  assert.equal(waiting.board.filter((x) => x.locked).length, 6);
+  assert.match(
+    await page.innerText(".messages .handoff:last-of-type"),
+    /这些内容是所有人都能看，还是只有会员能看/,
+  );
+  assert.doesNotMatch(
+    await page.innerText(".messages"),
+    /已锁定|可验收性|游客可见|评审项/,
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForSelector(".messages .handoff:last-of-type");
+  assert.ok(await input.isVisible());
+  await page.setViewportSize({ width: 1280, height: 800 });
   await input.fill("仅会员");
   await page.click(".send");
   await page.waitForSelector(".proposal .sealed");
