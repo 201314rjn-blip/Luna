@@ -52,6 +52,51 @@ impl Task {
         self.suite.triage.role = None;
         true
     }
+    pub(super) async fn revise_draw_plan(&mut self, db: &Client) -> Result<bool, String> {
+        if self.suite.triage.revisions >= 2 {
+            return Ok(false);
+        }
+        let Some(cases) = draw::revise(&self.suite.cases, &self.html, &self.summary) else {
+            return Ok(false);
+        };
+        agents::authorize(db, 6, "修订用例").await?;
+        if self.suite.original_cases.is_empty() {
+            self.suite.original_cases = self.suite.cases.clone()
+        }
+        self.suite.cases = cases;
+        self.suite.triage.revisions += 1;
+        self.suite.triage.role = None;
+        self.trace(
+            6,
+            "按需求修订随机抽取检查，逐次验证候选范围与相邻结果，单条和空集合在独立副本中验证。"
+                .into(),
+        );
+        if !self.suite.reports.is_empty() {
+            self.at += 1;
+            self.queue_tests()
+        }
+        Ok(true)
+    }
+    pub(crate) async fn resume_draw_conflict(&mut self, db: &Client) -> Result<bool, String> {
+        if self.status != "failed"
+            || !self.testing()
+            || self.suite.triage.role != Some(6)
+            || self.error != "测试标准仍有冲突，已暂停检查并阻止发布。"
+            || !self.git.commit.is_empty()
+            || !self.suite.reports.last().is_some_and(|r| {
+                r.digest == versions::digest(self.html.as_bytes())
+                    && r.results.iter().any(|x| !x.ok)
+            })
+        {
+            return Ok(false);
+        }
+        if !self.revise_draw_plan(db).await? {
+            return Ok(false);
+        }
+        self.error.clear();
+        self.report(0, "我已按随机抽取规则修正检查方式，正在重新验证页面。");
+        Ok(true)
+    }
     fn trace(&mut self, agent: usize, detail: String) {
         self.suite.triage.events.push(Event {
             round: self.suite.reports.len(),
@@ -151,7 +196,7 @@ impl Task {
             String::new()
         };
         let prompt = format!(
-            r##"你是 Luna {role}。严格只输出 JSON {{"issues":[{{"id":3,"kind":"定位失效","reason":"证据及处理建议","step":1,"selector":"#new"}}]}}。逐条返回所有失败 id，保持原编号。kind 只能是 功能缺陷、用例错误、定位失效、环境异常、需求歧义、无法判断。只有原需求没有说明且不同选择会改变业务行为或范围才算需求歧义。技术实现和测试方法的分歧不算需求歧义。禁止根据源码降低验收标准，页面缺少所需功能应判功能缺陷，不得用其他区域的内容凑通过。定位失效时 step 为用例中从1起的步骤号，selector 必须是等价、稳定、唯一的现存 CSS 控件或文本容器。把 aria-label 当可见正文且需求未要求该文案时归为用例错误，step 指向该断言。用例错误时 step 指误操作的序号，可自动删除键盘激活前多余的同控件点击或连续重复的点击，其他情况交总指挥。脚本异常和溢出属于页面问题；单纯超时不等于环境故障。reason 简述预期、观测、判断依据和建议；证据不足选无法判断，不猜测原因。非定位问题 selector 留空，不涉及操作时 step 为 0。不要重复已经失败且无新证据的修复。{question_rules}"##,
+            r##"你是 Luna {role}。严格只输出 JSON {{"issues":[{{"id":3,"kind":"定位失效","reason":"证据及处理建议","step":1,"selector":"#new"}}]}}。逐条返回所有失败 id，保持原编号。kind 只能是 功能缺陷、用例错误、定位失效、环境异常、需求歧义、无法判断。只有原需求没有说明且不同选择会改变业务行为或范围才算需求歧义。技术实现和测试方法的分歧不算需求歧义。禁止根据源码降低验收标准，页面缺少所需功能应判功能缺陷，不得用其他区域的内容凑通过。定位失效时 step 为用例中从1起的步骤号，selector 必须是等价、稳定、唯一的现存 CSS 控件或文本容器。把 aria-label 当可见正文且需求未要求该文案时归为用例错误，step 指向该断言。用例错误时 step 指误操作的序号，可自动删除键盘激活前多余的同控件点击或连续重复的点击，其他情况交总指挥。draw 检查每次点击只显示一条候选文案且与上次不同，drawsingle 模拟仅首条，drawempty 模拟空集合。禁止删除这些用例的连续点击。脚本异常和溢出属于页面问题；单纯超时不等于环境故障。reason 简述预期、观测、判断依据和建议；证据不足选无法判断，不猜测原因。非定位问题 selector 留空，不涉及操作时 step 为 0。不要重复已经失败且无新证据的修复。{question_rules}"##,
         );
         let data = json!({"需求":self.summary,"失败":failed,"历次诊断":self.suite.triage.events,"用户澄清":self.suite.triage.answers,"页面":self.html});
         agents::authorize(
@@ -355,6 +400,7 @@ fn repair(c: &mut Case, i: &Issue, html: &str, summary: &str) -> bool {
     }
     if i.kind == "用例错误" {
         if s.op == "click"
+            && !c.steps.iter().any(|p| p.op.starts_with("draw"))
             && c.steps.get(k + 1).is_some_and(|n| {
                 n.selector == s.selector
                     && (n.op == "click" || n.op == "press" && n.value == "Enter")

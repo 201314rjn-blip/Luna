@@ -99,6 +99,13 @@ fn step(raw: Value) -> Result<ActionStep, &'static str> {
         {
             return Err("press 按键不受支持");
         }
+        "draw" | "drawsingle" | "drawempty"
+            if value.is_empty()
+                || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+        {
+            return Err("随机抽取需提供内置数组变量名");
+        }
+        "draw" | "drawsingle" | "drawempty" => {}
         "text" if value.trim().is_empty() => return Err("text 断言不能为空"),
         "click" | "visible" | "hidden" | "disabled" if !value.is_empty() => {
             return Err("此操作不接受 value，请用 text 或 value 验证具体结果");
@@ -187,9 +194,30 @@ pub(super) fn parse(text: &str, n: usize) -> Result<Vec<Case>, String> {
             .enumerate()
             .map(|(j, s)| step(s).map_err(|e| format!("{prefix}第 {} 步：{e}", j + 1)))
             .collect::<Result<Vec<_>, _>>()?;
+        let mut clicked = false;
+        let mut draw = None;
+        for s in &steps {
+            clicked |= s.op == "click";
+            if s.op.starts_with("draw") {
+                let marker = (&s.op, &s.selector, &s.value);
+                if !clicked || draw.is_some_and(|d| d != marker) {
+                    return Err(format!(
+                        "{prefix}：随机抽取须先点击且每例只能使用一种数据环境和输出"
+                    ));
+                }
+                draw = Some(marker);
+            }
+        }
         if !matches!(
             steps.last().unwrap().op.as_str(),
-            "visible" | "hidden" | "disabled" | "text" | "value"
+            "visible"
+                | "hidden"
+                | "disabled"
+                | "text"
+                | "value"
+                | "draw"
+                | "drawempty"
+                | "drawsingle"
         ) {
             return Err(format!("{prefix}：末步必须验证结果"));
         }
