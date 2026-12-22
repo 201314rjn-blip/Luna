@@ -222,6 +222,7 @@ try {
     0,
   );
   assert.equal(await api(q, "/api/models"), 200);
+  assert.equal(await api(q, "/api/agents"), 403);
   assert.equal(await api(q, "/api/components"), 200);
   await q.click('nav [data-nav="-2"]');
   await q.waitForSelector(".componentTile");

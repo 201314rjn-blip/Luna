@@ -4,6 +4,7 @@ let sectionName = "models",
 function settingsPage() {
   const tabs = [
     ["models", "sliders-horizontal", "模型配置"],
+    ["agents", "bot", "Agent 管理"],
     ["modules", "blocks", "模块管理"],
     ["users", "users", "用户管理"],
     ["roles", "contact", "角色管理"],
@@ -19,7 +20,9 @@ function settingsPage() {
       .join("")}</div>` +
     (sectionName === "models"
       ? settings()
-      : '<article id="management" class="card">正在读取…</article>')
+      : sectionName === "agents" && me.admin
+        ? '<div id="agentHub">正在读取 Agent 设置…</div>'
+        : '<article id="management" class="card">正在读取…</article>')
   );
 }
 async function loadDirectory() {

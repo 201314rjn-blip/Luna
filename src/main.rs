@@ -15,6 +15,7 @@ use std::{
 mod access;
 use access::Member;
 use axum::Extension;
+mod agents;
 mod auth;
 mod codex;
 mod components;
@@ -443,10 +444,31 @@ async fn save_action(db: &Client, owner: i32, t: &mut Task, op: &str) -> Api<()>
     Ok(())
 }
 async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
+    let i = t.model_role();
+    let _slot = agents::acquire(db, i).await?;
     if t.testing() {
         return t.test_candidate(db).await;
     }
+    if t.at == 0 || t.at < t.steps.len() {
+        agents::authorize(db, i, "模型调用").await?;
+        let op = match i {
+            0 if t.at == 0 => Some("需求分派"),
+            0 => Some("争议协调"),
+            1 if t.review.is_none() => Some("整理需求"),
+            1 | 5 => Some("需求评审"),
+            2 => Some("拆分任务"),
+            3 => Some("开发工作区"),
+            4 if t.lookup.is_some() => Some("联网查询"),
+            _ => None,
+        };
+        if let Some(op) = op {
+            agents::authorize(db, i, op).await?
+        }
+    }
     if t.at >= 3 && t.at < t.steps.len() {
+        if !t.suite.indices.is_empty() {
+            agents::authorize(db, 3, "缺陷修复").await?;
+        }
         let first = t.git.branch.is_empty();
         release::apply(db, owner, t, Op::Start)
             .await
@@ -467,10 +489,7 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
         } else {
             None
         };
-        let reply =
-            tokio::time::timeout(deepseek::step_timeout(t), model(db, t, evidence.as_ref()))
-                .await
-                .map_err(|_| "执行超时")??;
+        let reply = model(db, t, evidence.as_ref()).await?;
         let plan = t.lookup.take();
         t.advance(&reply)?;
         if let Some(found) = evidence {
@@ -495,6 +514,8 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
             return Ok(());
         }
         t.check_report(&versions::digest(t.html.as_bytes()))?;
+        agents::authorize(db, 3, "Git 提交").await?;
+        agents::authorize(db, 3, "构建入库").await?;
         release::apply(db, owner, t, Op::Commit)
             .await
             .map_err(|e| e.1)?;
@@ -988,12 +1009,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     client.batch_execute("CREATE SEQUENCE IF NOT EXISTS task_ids; CREATE TABLE IF NOT EXISTS tasks(id bigint PRIMARY KEY,rev int NOT NULL,body jsonb NOT NULL); UPDATE tasks SET body=body||jsonb_build_object('status','failed','error','服务重启，请重试当前步骤','rev',rev+1),rev=rev+1 WHERE body->>'status'='running';
     UPDATE tasks SET body=body||jsonb_build_object('status','paused','rev',rev+1),rev=rev+1 WHERE body->>'status'='pausing'").await?;
     config::init(&client).await?;
+    agents::init(&client).await?;
     auth::init(&client).await?;
     conversations::init(&client).await?;
     release::backfill_names(&client).await?;
     versions::migrate(&client).await?;
     let db = Arc::new(client);
     let mut app = Router::new()
+        .route("/api/agents", get(agents::list).post(agents::save))
         .route("/api/models", get(config::list).post(config::save))
         .route("/api/models/test", axum::routing::post(config::test))
         .route("/api/modules", axum::routing::post(modules::create))
@@ -1018,6 +1041,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("/desktop.js", "public/desktop.js", "text/javascript"),
         ("/desktop.css", "public/desktop.css", "text/css"),
         ("/style.css", "public/style.css", "text/css"),
+        ("/agents.js", "public/agents.js", "text/javascript"),
+        ("/agents.css", "public/agents.css", "text/css"),
         ("/app.js", "public/app.js", "text/javascript"),
         ("/projects.js", "public/projects.js", "text/javascript"),
         ("/projects.css", "public/projects.css", "text/css"),

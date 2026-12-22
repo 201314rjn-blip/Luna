@@ -122,10 +122,28 @@ impl Task {
             json!(self.suite.triage.answers),
             self.html
         );
-        let (model, key, _) = config::resolve(db, agent as i32).await?;
-        let body = json!({"model":model,"messages":[{"role":"user","content":prompt}],"response_format":{"type":"json_object"},"thinking":{"type":"disabled"},"max_tokens":4096,"stream":false});
-        let reply = deepseek::request(&key, &body, 180).await?;
-        let analysis = serde_json::from_str(&reply).map_err(|_| "失败原因分析格式无效，请重试")?;
+        agents::authorize(
+            db,
+            agent,
+            if agent == 0 {
+                "争议协调"
+            } else {
+                "失败诊断"
+            },
+        )
+        .await?;
+        let body = json!({"messages":[{"role":"user","content":prompt}],"response_format":{"type":"json_object"},"thinking":{"type":"disabled"},"max_tokens":4096,"stream":false});
+        let reply = agents::call(db, agent, body, None).await?;
+        let analysis: Analysis =
+            serde_json::from_str(&reply).map_err(|_| "失败原因分析格式无效，请重试")?;
+        if agent == 6
+            && analysis
+                .issues
+                .iter()
+                .any(|x| matches!(x.kind.as_str(), "定位失效" | "用例错误"))
+        {
+            agents::authorize(db, 6, "修订用例").await?
+        }
         self.dispatch(agent, analysis)
     }
     fn dispatch(&mut self, agent: usize, a: Analysis) -> Result<(), String> {
