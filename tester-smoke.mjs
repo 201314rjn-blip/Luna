@@ -75,6 +75,20 @@ try {
   );
   await panel.getByText("前往发布").click();
   await page.waitForSelector("#release-" + t.id);
+  // Render a capped failure without changing the stored task or triggering a new run.
+  const capped = structuredClone(t);
+  capped.status = "failed";
+  capped.at = capped.suite.indices.at(-1);
+  capped.rev++;
+  capped.error = "自动修复后仍未通过检查，已停止修改并阻止发布。";
+  capped.suite.triage.fixes = 2;
+  capped.suite.triage.events.push({agent: 0, round: 2, detail: "已达自动修复上限，停止修改。"});
+  await page.route("**/api/tasks", (route) => route.fulfill({ json: [capped] }));
+  await page.goto(base + "/workspace");
+  await page.locator('[data-task="' + capped.id + '"]').first().click();
+  await page.locator(".liveAgent").getByText(/我已暂停修改/).waitFor();
+  assert.match(await page.innerText("#plan .deliveryMeta"), /Luna 总指挥/);
+  assert.equal(await page.locator('[data-action="retry"]').count(), 0);
   console.log("Regression and version binding OK");
 } finally {
   await browser.close();

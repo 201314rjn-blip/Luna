@@ -273,6 +273,16 @@ function taskControls(t) {
 }
 // Count code changes (including repairs) separately from automated checks.
 // Weights describe completed milestones, never elapsed time or a probability.
+function internalStop(t) {
+  if (t.status !== "failed") return "";
+  if (t.suite?.indices.includes(t.at) &&
+      (t.suite.triage?.fixes >= 2 || t.suite.triage?.revisions >= 2) &&
+      t.suite.triage.events?.at(-1)?.detail.endsWith("已达自动修复上限，停止修改。"))
+    return "团队已多次修复并重新检查，仍有项目未通过。我已暂停修改，保留当前版本，不会发布。";
+  if (t.review?.coordinated && t.error === "内部评审尚未达成一致，已暂停开发。")
+    return "团队还没就方案达成一致。我已暂停开发，保留当前方案。";
+  return "";
+}
 function deliveryOf(t) {
   const tests = new Set(t.suite?.indices);
   const dev = t.steps
@@ -316,7 +326,8 @@ function deliveryOf(t) {
   if (live || history || stopped) owner = "—";
   else if (released)
     owner = can(accepted ? 4 : 6) ? "你" : accepted ? "发布人员" : "验收人员";
-  else if (awaiting || ["paused", "failed"].includes(t.status)) owner = "你";
+  else if (internalStop(t)) owner = "Luna 总指挥";
+  else if (awaiting || t.status === "paused") owner = "你";
 
   const finishedLabels = {
     live: "已上线",
@@ -825,6 +836,9 @@ function speaker(agent, size = 34) {
   );
 }
 function activeSpeaker(t) {
+  const notice = internalStop(t);
+  if (notice)
+    return `<div class="message liveAgent" role="status" aria-label="Luna 总指挥">${speaker(0)}<div class="bubble">${esc(notice)}</div></div>`;
   if (["paused", "pausing", "terminated"].includes(t.status))
     return `<div class="taskNotice" role="status">${icon(t.status === "terminated" ? "square" : "pause")}${t.status === "paused" ? "进度已保存，继续后将从当前步骤执行。" : t.status === "pausing" ? "正在完成当前步骤，完成后暂停。" : "任务已终止。发送新需求可开启下一项任务。"}</div>`;
   if (!["running", "failed"].includes(t.status)) return "";
@@ -995,7 +1009,7 @@ function chat(t) {
       : "";
   const controls = inline && hasPlan(t) && progressOpen ? taskControls(t) : "";
   return `<article class="card chat">${header}<div class="messages" role="log">${messages}${deciding ? "" : testReport(t)}${activeSpeaker(t)}
- ${t.error && t.status === "failed" ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试</button>' : ""}${hasPlan(t) && inline && progressOpen ? timeline(t, true) : ""}</div>${controls ? `<div class="compactControls">${plan}${controls}</div>` : plan}${progressOpen || !hasPlan(t) ? "" : progressBrief(t)}${bottom}</article>`;
+ ${t.error && t.status === "failed" && !internalStop(t) ? '<p class="error">' + esc(t.error) + '</p><button class="outline" data-action="retry">重试</button>' : ""}${hasPlan(t) && inline && progressOpen ? timeline(t, true) : ""}</div>${controls ? `<div class="compactControls">${plan}${controls}</div>` : plan}${progressOpen || !hasPlan(t) ? "" : progressBrief(t)}${bottom}</article>`;
 }
 document.addEventListener("click", async (e) => {
   const button = e.target.closest("button");
