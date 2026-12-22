@@ -1,0 +1,163 @@
+use super::*;
+
+// Parse model input separately from the persisted Suite schema.
+#[derive(Deserialize)]
+struct RawCase {
+    #[serde(alias = "title")]
+    name: String,
+    #[serde(alias = "type")]
+    kind: String,
+    covers: Value,
+    steps: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStep {
+    #[serde(alias = "action")]
+    op: String,
+    selector: String,
+    #[serde(default, alias = "expected")]
+    value: Value,
+}
+
+fn step(raw: Value) -> Result<ActionStep, &'static str> {
+    let raw: RawStep =
+        serde_json::from_value(raw).map_err(|_| "需要 op、selector 和可选 value 字段")?;
+    let op = raw.op.trim().to_ascii_lowercase();
+    let selector = raw.selector.trim().to_owned();
+    if selector.is_empty() || selector.contains(">>") {
+        return Err("需要单个 CSS 定位表达式");
+    }
+    let value = match raw.value {
+        Value::String(s) => s,
+        Value::Number(n) => n.to_string(),
+        Value::Bool(v) => v.to_string(),
+        Value::Null if matches!(op.as_str(), "click" | "visible" | "hidden" | "disabled") => {
+            String::new()
+        }
+        _ => return Err("缺少有效的 value，空输入请明确填写空字符串"),
+    };
+    match op.as_str() {
+        "press"
+            if !matches!(
+                value.as_str(),
+                "Enter" | "Escape" | "Tab" | "ArrowDown" | "ArrowUp"
+            ) =>
+        {
+            return Err("press 按键不受支持");
+        }
+        "text" if value.trim().is_empty() => return Err("text 断言不能为空"),
+        "click" | "visible" | "hidden" | "disabled" if !value.is_empty() => {
+            return Err("此操作不接受 value，请用 text 或 value 验证具体结果");
+        }
+        "click" | "fill" | "press" | "select" | "visible" | "hidden" | "disabled" | "text"
+        | "value" => {}
+        _ => return Err("op 不在允许的操作列表内"),
+    }
+    Ok(ActionStep {
+        op,
+        selector,
+        value,
+    })
+}
+
+fn clause(v: &Value, n: usize) -> Option<usize> {
+    let id = match v {
+        Value::String(s) => s.trim().parse::<usize>().ok()?,
+        _ => usize::try_from(v.as_u64()?).ok()?,
+    };
+    (1..=n).contains(&id).then_some(id)
+}
+
+pub(super) fn parse(text: &str, n: usize) -> Result<Vec<Case>, String> {
+    let text = text.trim().trim_start_matches('\u{feff}').trim();
+    let text = text
+        .strip_prefix("```")
+        .and_then(|s| s.strip_suffix("```"))
+        .map(|s| s.trim().trim_start_matches("json").trim())
+        .unwrap_or(text);
+    let value: Value = serde_json::from_str(text).map_err(|e| {
+        format!(
+            "测试用例 JSON {}（第 {} 行，第 {} 列）",
+            if e.is_eof() {
+                "不完整"
+            } else {
+                "语法错误"
+            },
+            e.line(),
+            e.column()
+        )
+    })?;
+    #[derive(Deserialize)]
+    struct Plan {
+        #[serde(alias = "testCases", alias = "test_cases")]
+        cases: Vec<Value>,
+    }
+    let raw = match value {
+        Value::Array(a) => a,
+        obj => {
+            serde_json::from_value::<Plan>(obj)
+                .map_err(|_| "测试计划需要 cases 数组")?
+                .cases
+        }
+    };
+    if !(3..=18).contains(&raw.len()) {
+        return Err("测试计划应包含 3 至 18 条用例".into());
+    }
+    let mut cases = Vec::new();
+    for (i, item) in raw.into_iter().enumerate() {
+        let prefix = format!("测试用例第 {} 条", i + 1);
+        let c: RawCase = serde_json::from_value(item)
+            .map_err(|_| format!("{prefix}：需要 name、kind、covers 和 steps 数组"))?;
+        let kind = c.kind.trim();
+        if !matches!(kind, "功能" | "异常" | "边界") || c.name.trim().is_empty() {
+            return Err(format!(
+                "{prefix}：名称不能为空，kind 必须为功能、异常或边界"
+            ));
+        }
+        let ids = match c.covers {
+            Value::Array(a) => a,
+            v => vec![v],
+        };
+        let covers = ids
+            .iter()
+            .map(|v| clause(v, n))
+            .collect::<Option<Vec<_>>>()
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| format!("{prefix}：covers 必须引用 1 至 {n} 的条款"))?;
+        if !(1..=14).contains(&c.steps.len()) {
+            return Err(format!("{prefix}：需要 1 至 14 个步骤"));
+        }
+        let steps = c
+            .steps
+            .into_iter()
+            .enumerate()
+            .map(|(j, s)| step(s).map_err(|e| format!("{prefix}第 {} 步：{e}", j + 1)))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !matches!(
+            steps.last().unwrap().op.as_str(),
+            "visible" | "hidden" | "disabled" | "text" | "value"
+        ) {
+            return Err(format!("{prefix}：末步必须验证结果"));
+        }
+        cases.push(Case {
+            name: c.name,
+            kind: kind.into(),
+            covers,
+            steps,
+        });
+    }
+    for kind in ["功能", "异常", "边界"] {
+        if !cases.iter().any(|c| c.kind == kind) {
+            return Err(format!("测试计划缺少{kind}用例"));
+        }
+    }
+    let missing: Vec<_> = (1..=n)
+        .filter(|id| !cases.iter().any(|c| c.covers.contains(id)))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("测试计划未覆盖条款 {missing:?}"));
+    }
+    Ok(cases)
+}

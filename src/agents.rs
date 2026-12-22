@@ -253,10 +253,24 @@ pub async fn call(
 pub async fn call_checked(
     db: &Client,
     i: usize,
-    mut body: Value,
+    body: Value,
     test: Option<(String, String)>,
     validate: impl Fn(&str) -> Result<(), String>,
 ) -> Result<String, String> {
+    call_decoded(db, i, body, test, None, |text| {
+        validate(&text)?;
+        Ok(text)
+    })
+    .await
+}
+pub async fn call_decoded<T>(
+    db: &Client,
+    i: usize,
+    mut body: Value,
+    test: Option<(String, String)>,
+    plan_feedback: Option<fn(&str, bool) -> Option<String>>,
+    decode: impl Fn(String) -> Result<T, String>,
+) -> Result<T, String> {
     let probe = test.is_some();
     let (p, ver) = read(db, i).await?;
     p.check(i, "模型调用")?;
@@ -380,12 +394,20 @@ pub async fn call_checked(
         // A valid transport response may still violate the current stage contract.
         let mut invalid = false;
         let result = result.and_then(|text| {
-            if let Err(reason) = validate(&text) {
+            decode(text).map_err(|reason| {
                 invalid = true;
-                return Err(format!("Luna {} · {}", NAMES[i], reason));
-            }
-            Ok(text)
+                format!("Luna {} · {}", NAMES[i], reason)
+            })
         });
+        // Never feed raw model replies or transport errors back into the system prompt.
+        if let (Some(feedback), Err(reason)) = (plan_feedback, &result)
+            && let Some(hint) = feedback(reason, invalid)
+        {
+            invalid = true;
+            let system = &mut body["messages"][0]["content"];
+            let previous = system.as_str().unwrap_or_default();
+            *system = json!(format!("{previous}\n{hint}"));
+        }
         let status = if result.is_ok() { "成功" } else { "失败" };
         db.execute(
             "UPDATE agent_calls SET status=$1,elapsed=$2,tokens=$3 WHERE id=$4",
