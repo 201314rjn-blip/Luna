@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS conversations (
 );
 CREATE INDEX IF NOT EXISTS conversation_owner ON conversations(owner_id) WHERE deleted_at IS NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS conversation_id bigint REFERENCES conversations(id);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS priority integer NOT NULL DEFAULT 2 CHECK(priority BETWEEN 0 AND 3);
 CREATE INDEX IF NOT EXISTS task_conversation ON tasks(conversation_id);
 -- Legacy shared records have no creator. Never guess between several accounts.
 DO $$
