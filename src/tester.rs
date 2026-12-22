@@ -4,6 +4,7 @@ mod triage;
 use plan::parse;
 use std::{process::Stdio, time::Duration};
 use tokio::io::AsyncWriteExt;
+pub(crate) use triage::CHECK_AGAIN;
 static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 #[derive(Default, Serialize, Deserialize)]
 pub struct Suite {
@@ -264,10 +265,7 @@ impl Task {
         };
         self.report(
             6,
-            &format!(
-                "**第 {round} 轮测试 · {result}**\n共 {total} 项，失败 {failed} 项。\n{}",
-                self.defects()
-            ),
+            &format!("**第 {round} 轮测试 · {result}**\n共 {total} 项，失败 {failed} 项。"),
         );
         self.log(&format!("测试 {total} 项，失败 {failed} 项 · {result}"));
         if failed > 0 {

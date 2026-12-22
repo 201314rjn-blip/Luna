@@ -100,6 +100,12 @@ pub async fn model(
             if answered && t.model_role() == 0 {
                 return Ok(super::review::checks_fixture(t, "仅会员可见"));
             }
+            if !answered && t.model_role() == 0 {
+                let mut ask: Value = serde_json::from_str(&yes).unwrap();
+                ask["checks"][0]["user_question"] =
+                    json!("这些内容是所有人都能看，还是只有会员能看？");
+                return Ok(ask.to_string());
+            }
             if !answered && t.model_role() == 5 {
                 let mut ask: Value = serde_json::from_str(&yes).unwrap();
                 let item = ask["checks"].as_array_mut().unwrap().last_mut().unwrap();

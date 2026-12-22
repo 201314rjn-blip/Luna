@@ -134,6 +134,12 @@ impl Task {
         self.chat
             .push(json!({"time":now(),"user":false,"agent":agent,"text":text}))
     }
+    // Keep the business question in the dialogue so short answers retain context.
+    fn ask_decision(&mut self, question: &str) {
+        self.report(0, question);
+        self.chat.last_mut().unwrap()["decision_prompt"] = json!(true);
+        self.status = "waiting".into();
+    }
     // A follow-up keeps the original artifact and its publication URL intact.
     fn follow_up(self, id: i64) -> Self {
         Self {
@@ -350,7 +356,7 @@ impl Task {
             self.chat
                 .iter()
                 .filter(|m| {
-                    (m.get("agent").is_none() || m["agent"] == 4)
+                    (m.get("agent").is_none() || m["agent"] == 4 || m["decision_prompt"] == true)
                         && (self.at == 0 || m["chat_only"] != true)
                 })
                 .map(|m| json!({"user":m["user"],"text":m["text"]}))
@@ -859,6 +865,19 @@ async fn list(State(db): State<Db>, Extension(me): Extension<Member>) -> Api<Jso
     ))
 }
 fn project(me: &Member, mut t: Value) -> Option<Value> {
+    // Old tasks copied internal test events into the dialogue. Keep message indices stable.
+    if let Some(messages) = t["chat"].as_array_mut() {
+        for m in messages {
+            if m["agent"] == 0
+                && m["text"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with("请补充判定依据，确认后将继续协调。"))
+            {
+                m["text"] = json!(tester::CHECK_AGAIN);
+                m["decision_prompt"] = json!(true);
+            }
+        }
+    }
     let has = |i| me.platforms.contains(&i);
     if !has(0) {
         if t["is_task"] == false {
