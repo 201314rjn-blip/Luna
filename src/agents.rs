@@ -245,8 +245,17 @@ fn transient(e: &str) -> bool {
 pub async fn call(
     db: &Client,
     i: usize,
+    body: Value,
+    test: Option<(String, String)>,
+) -> Result<String, String> {
+    call_checked(db, i, body, test, |_| Ok(())).await
+}
+pub async fn call_checked(
+    db: &Client,
+    i: usize,
     mut body: Value,
     test: Option<(String, String)>,
+    validate: impl Fn(&str) -> Result<(), String>,
 ) -> Result<String, String> {
     let probe = test.is_some();
     let (p, ver) = read(db, i).await?;
@@ -341,6 +350,9 @@ pub async fn call(
                 let out = script[if backup { "backup" } else { "primary" }]
                     .as_str()
                     .unwrap();
+                if let Some(reply) = out.strip_prefix("reply:") {
+                    return Ok(reply.into());
+                }
                 if out == "slow" {
                     tokio::time::sleep(Duration::from_secs(8)).await;
                 }
@@ -365,6 +377,15 @@ pub async fn call(
         })
         .await
         .unwrap_or_else(|_| Err(format!("模型调用超时（{secs} 秒）")));
+        // A valid transport response may still violate the current stage contract.
+        let mut invalid = false;
+        let result = result.and_then(|text| {
+            if let Err(reason) = validate(&text) {
+                invalid = true;
+                return Err(format!("Luna {} · {}", NAMES[i], reason));
+            }
+            Ok(text)
+        });
         let status = if result.is_ok() { "成功" } else { "失败" };
         db.execute(
             "UPDATE agent_calls SET status=$1,elapsed=$2,tokens=$3 WHERE id=$4",
@@ -378,7 +399,7 @@ pub async fn call(
                 if !probe
                     && !backup
                     && retry < p.retries
-                    && transient(&e)
+                    && (invalid || transient(&e))
                     && retry_after.is_none_or(|d| d <= Duration::from_secs(30)) =>
             {
                 retry += 1;
@@ -442,6 +463,33 @@ async fn agent_limits() {
         name: "admin".into(),
         platforms: vec![3],
     };
+    let mut t = review::coordination_fixture();
+    let mut chief = defaults(0);
+    chief.fallback = "deepseek-v4-pro".into();
+    chief.budget = 2;
+    db.execute(
+        "UPDATE agent_rules SET settings=$1 WHERE role=0",
+        &[&json!(chief)],
+    )
+    .await
+    .unwrap();
+    let payload = json!({"messages":[{"role":"user","content":"test"}],"_mock":{"primary":"reply:{\"intent\":\"chat\"}","backup":format!("reply:{}",review::checks_fixture(&t,""))}});
+    let answer = call_checked(&db, 0, payload, None, |s| t.validate_review_response(s))
+        .await
+        .unwrap();
+    t.advance(&answer).unwrap();
+    assert_eq!(t.model_role(), 5);
+    let calls = db
+        .query(
+            "SELECT kind,status FROM agent_calls WHERE role=0 ORDER BY id",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].get::<_, String>(1), "失败");
+    assert_eq!(calls[1].get::<_, String>(0), "备用");
+    assert_eq!(calls[1].get::<_, String>(1), "成功");
     let mut p = defaults(1);
     p.parallel = 1;
     p.retries = 1;
@@ -486,7 +534,15 @@ async fn agent_limits() {
         .await
         .unwrap();
     assert_eq!(data["roles"][1]["history"].as_array().unwrap().len(), 2);
-    assert_eq!(data["stats"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        data["stats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["role"] == 1)
+            .count(),
+        3
+    );
     assert!(
         data["stats"]
             .as_array()

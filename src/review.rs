@@ -36,14 +36,54 @@ struct Checks {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SingleCheck {
+    checks: Check,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Check {
     dimension: String,
     decision: String,
     reason: String,
+    #[serde(default, deserialize_with = "optional_change")]
     change: String,
 }
+fn optional_change<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
 fn parse(reply: &str) -> Result<Vec<Check>, String> {
-    let Checks { checks } = serde_json::from_str(reply).map_err(|_| "评审格式错误，请重试")?;
+    let text = reply.trim().trim_start_matches('\u{feff}').trim();
+    let text = text
+        .strip_prefix("```")
+        .and_then(|s| s.strip_suffix("```"))
+        .map(|s| s.trim_start_matches("json").trim())
+        .unwrap_or(text);
+    // A sole outstanding dimension sometimes comes back as a single check.
+    // Keep strict field validation; never infer a vote, reason or dimension.
+    let mut checks = match serde_json::from_str::<Checks>(text) {
+        Ok(v) => v.checks,
+        Err(error) => {
+            if let Ok(one) = serde_json::from_str::<Check>(text) {
+                vec![one]
+            } else if let Ok(items) = serde_json::from_str::<Vec<Check>>(text) {
+                items
+            } else if let Ok(single) = serde_json::from_str::<SingleCheck>(text) {
+                vec![single.checks]
+            } else if error.is_syntax() || error.is_eof() {
+                return Err(format!(
+                    "评审 JSON 无效（第 {} 行，第 {} 列）",
+                    error.line(),
+                    error.column()
+                ));
+            } else {
+                return Err("评审结构错误：需要 checks 数组，每项提供 dimension、decision、reason，修订须提供 change".into());
+            }
+        }
+    };
+    for c in &mut checks {
+        c.dimension = c.dimension.trim().into();
+        c.decision = c.decision.trim().into();
+    }
     if checks.is_empty()
         || checks.iter().any(|c| {
             !DIMENSIONS.contains(&c.dimension.as_str())
@@ -95,11 +135,11 @@ impl Task {
             .map(|i| &i.dimension)
             .collect();
         format!(
-            "你是 Luna {role}。对照原始需求和全案检查一致性，不添加无关功能。仅对 {} 各返回一条，禁止修改锁定项。仅输出 JSON {{\"checks\":[{{\"dimension\":\"维度原名\",\"decision\":\"通过\",\"reason\":\"具体审查依据\",\"change\":\"\"}}]}}。decision 只能为通过、修订、询问。按用户明确要求、已锁定条款、可实现性依次核对。reason 指出条款依据及影响，不杜撰用户决定。合理时直接通过，不因措辞偏好修订。缺少授权或需改变交付范围时必须询问。修订时 change 必须是该项完整新条款，保留正确部分。其余 change 为空字符串。需要用户决定时选询问，reason 写出具体问题和选项。每条简明扼要，不重复提问已解决的问题。",
+            "你是 Luna {role}。对照原始需求和全案检查一致性，不添加无关功能。仅对 {} 各返回一条，禁止修改锁定项。即使只有一项也须用 checks 数组包裹，dimension 原样复制待审维度名。只允许这四个字符串字段，不返回协调说明、intent、reply 或其他字段。仅输出 JSON {{\"checks\":[{{\"dimension\":\"维度原名\",\"decision\":\"通过\",\"reason\":\"具体审查依据\",\"change\":\"\"}}]}}。decision 只能为通过、修订、询问。按用户明确要求、已锁定条款、可实现性依次核对。reason 指出条款依据及影响，不杜撰用户决定。合理时直接通过，不因措辞偏好修订。缺少授权或需改变交付范围时必须询问。修订时 change 必须是该项完整新条款，保留正确部分。其余 change 为空字符串。需要用户决定时选询问，reason 写出具体问题和选项。每条简明扼要，不重复提问已解决的问题。",
             json!(open)
         )
     }
-    pub fn draft(&mut self, reply: &str) -> Result<(), String> {
+    fn parse_draft(reply: &str) -> Result<[String; 7], String> {
         #[derive(Deserialize)]
         struct Draft {
             clauses: [String; 7],
@@ -108,9 +148,13 @@ impl Task {
         if d.clauses.iter().any(|s| s.trim().is_empty()) {
             return Err("需求条款不能为空".into());
         }
+        Ok(d.clauses)
+    }
+    pub fn draft(&mut self, reply: &str) -> Result<(), String> {
+        let clauses = Self::parse_draft(reply)?;
         self.board = DIMENSIONS
             .into_iter()
-            .zip(d.clauses)
+            .zip(clauses)
             .map(|(dimension, s)| Item {
                 dimension: dimension.into(),
                 clause: s.trim().into(),
@@ -147,28 +191,46 @@ impl Task {
         self.auto_develop = false;
         Ok(())
     }
+    pub fn validate_review_response(&self, reply: &str) -> Result<(), String> {
+        if self.board.is_empty() {
+            Self::parse_draft(reply).map(drop)
+        } else {
+            self.ordered_checks(reply).map(drop)
+        }
+    }
+    fn ordered_checks(&self, reply: &str) -> Result<Vec<Check>, String> {
+        let mut checks = parse(reply)?;
+        let mut ordered = Vec::new();
+        for item in self.board.iter().filter(|i| !i.locked) {
+            let n = checks
+                .iter()
+                .position(|c| c.dimension == item.dimension)
+                .ok_or_else(|| format!("缺少评审项：{}", item.dimension))?;
+            let c = checks.remove(n);
+            if c.decision == "修订" && c.change.trim() == item.clause {
+                return Err("修订必须实际改变条款".into());
+            }
+            ordered.push(c);
+        }
+        if !checks.is_empty() {
+            return Err("存在重复或已锁定的评审项".into());
+        }
+        Ok(ordered)
+    }
     pub fn review_reply(&mut self, reply: &str) -> Result<(), String> {
         if self.status == "waiting" || self.review.is_none() {
             return Err("请先处理待确认事项".into());
         }
-        let mut checks = parse(reply)?;
+        let checks = self.ordered_checks(reply)?;
         let agent = self.model_role();
         let chief = agent == 0;
         // Commit the whole round atomically. An invalid last item must not consume earlier votes.
         let mut board = self.board.clone();
         let changed = checks.iter().any(|c| c.decision == "修订");
         let mut lines = vec![];
-        for item in board.iter_mut().filter(|i| !i.locked) {
-            let n = checks
-                .iter()
-                .position(|c| c.dimension == item.dimension)
-                .ok_or_else(|| format!("缺少评审项：{}", item.dimension))?;
-            let c = checks.remove(n);
+        for (item, c) in board.iter_mut().filter(|i| !i.locked).zip(checks) {
             let mut opinion = format!("{} · {}", c.decision, c.reason.trim());
             if c.decision == "修订" {
-                if c.change.trim() == item.clause {
-                    return Err("修订必须实际改变条款".into());
-                }
                 item.clause = c.change.trim().into();
                 opinion.push_str(&format!(" → {}", item.clause));
                 item.approvals = [false; 2];
@@ -191,9 +253,6 @@ impl Task {
                 item.approvals[usize::from(agent == 5)] = c.decision == "通过";
                 item.locked = item.approvals == [true; 2] && item.question.is_empty();
             }
-        }
-        if !checks.is_empty() {
-            return Err("存在重复或已锁定的评审项".into());
         }
         self.board = board;
         self.summary = summary(&self.board);
@@ -273,6 +332,51 @@ pub fn checks_fixture(t: &Task, change: &str) -> String {
  json!({"dimension":i.dimension,"decision":if amend{"修订"}else{"通过"},"reason":if amend{"缺少单位"}else{"与原始需求一致"},"change":if amend{change}else{""}})
  }).collect();
     json!({"checks":checks}).to_string()
+}
+#[cfg(test)]
+pub fn coordination_fixture() -> Task {
+    let mut t = Task::default();
+    t.ask("做页面");
+    t.advance(r#"{"intent":"develop","reply":"收到"}"#).unwrap();
+    t.advance(&draft_fixture("目标")).unwrap();
+    for text in [
+        "显示数量",
+        "显示剩余数量",
+        "显示变动后的数量",
+        "显示变动后的剩余数量",
+    ] {
+        t.advance(&checks_fixture(&t, text)).unwrap();
+    }
+    assert_eq!(t.model_role(), 0);
+    assert_eq!(t.board.iter().filter(|x| x.locked).count(), 6);
+    t
+}
+#[test]
+fn coordinator_cannot_bypass_two_reviews() {
+    let mut t = coordination_fixture();
+    let before = json!(t.board);
+    let check = json!({"dimension":"可验收性","decision":"通过","reason":"包含可观察结果"});
+    for invalid in [
+        json!({"intent":"develop"}),
+        json!({"checks":[check,check]}),
+        json!({"dimension":"需求完整性","decision":"通过","reason":"已锁定"}),
+        json!({"dimension":"可验收性","decision":"修订","reason":"内容缺失"}),
+    ] {
+        assert!(t.validate_review_response(&invalid.to_string()).is_err());
+        assert!(t.advance(&invalid.to_string()).is_err());
+        assert_eq!(json!(t.board), before);
+        assert!(t.review.as_ref().unwrap().coordinate);
+    }
+    t.advance(&json!({"checks":check}).to_string()).unwrap();
+    assert_eq!(t.model_role(), 5);
+    t.advance(&check.to_string()).unwrap();
+    assert_eq!(t.model_role(), 1);
+    let mut vote = check;
+    vote["change"] = Value::Null;
+    t.advance(&json!([vote]).to_string()).unwrap();
+    assert_eq!(t.status, "confirming");
+    assert_eq!(json!(t.board)[0], before[0]);
+    assert!(t.board.iter().all(|x| x.locked));
 }
 #[test]
 fn business_question_requires_user_even_if_chief_agrees() {
