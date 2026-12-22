@@ -802,13 +802,40 @@ async fn action(
     }
     Ok(Json(id))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PriorityChange {
+    id: i64,
+    previous: i32,
+    priority: i32,
+}
+
+// Scheduling metadata is independent of the agent's optimistic task revision.
+async fn prioritize(
+    State(db): State<Db>,
+    Extension(me): Extension<Member>,
+    Json(change): Json<PriorityChange>,
+) -> Api<StatusCode> {
+    me.check(5)?;
+    if !(0..=3).contains(&change.priority) {
+        return Err(err("优先级超出范围"));
+    }
+    let updated=db.execute("UPDATE tasks t SET priority=$1 FROM conversations c
+        WHERE t.id=$2 AND t.conversation_id=c.id AND c.owner_id=$3 AND c.deleted_at IS NULL AND t.priority=$4
+        AND coalesce((t.body->>'is_task')::boolean, NOT (t.body->>'status'='waiting' AND t.body->>'at'='0'))",
+        &[&change.priority,&change.id,&me.id,&change.previous]).await.map_err(|_|err("无法调整优先级"))?;
+    if updated != 1 {
+        return Err(err("任务已变化，请刷新后重试"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
 async fn list(State(db): State<Db>, Extension(me): Extension<Member>) -> Api<Json<Vec<Value>>> {
     if me.platforms.iter().all(|p| *p < 0 || *p == 3 || *p >= 7) {
         return Err((StatusCode::FORBIDDEN, "无权访问任务".into()));
     }
     Ok(Json(
         db.query(
-            "SELECT (t.body-'html') || jsonb_build_object(
+            "SELECT (t.body-'html') || jsonb_build_object('priority',t.priority,
  'beta_pin',p.task_id,'live_pin',r.active_id,'conversation',c.id,'editRev',c.revision,'title',coalesce(c.custom_title,t.body->>'title'),
  'pinned',extract(epoch FROM c.pinned_at))
  FROM tasks t JOIN conversations c ON t.conversation_id=c.id
@@ -976,6 +1003,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::post(conversations::change),
         )
         .route("/api/tasks", get(list).post(action))
+        .route("/api/tasks/priority", axum::routing::post(prioritize))
         .route("/api/components", get(components::list))
         .route("/api/versions", get(versions::warehouse))
         .route("/api/versions/{id}/verify", get(versions::check_build))
@@ -991,6 +1019,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("/desktop.css", "public/desktop.css", "text/css"),
         ("/style.css", "public/style.css", "text/css"),
         ("/app.js", "public/app.js", "text/javascript"),
+        ("/projects.js", "public/projects.js", "text/javascript"),
+        ("/projects.css", "public/projects.css", "text/css"),
         ("/versions.js", "public/versions.js", "text/javascript"),
         ("/admin.js", "public/admin.js", "text/javascript"),
         ("/butler.svg", "public/butler.svg", "image/svg+xml"),

@@ -1171,12 +1171,8 @@ function records() {
       )
       .join("");
   return tasks
-    .filter((t) => t.is_task !== false && (page === 5 || t.status === "done"))
-    .map((t) =>
-      page === 5
-        ? `<div class="row"><button data-task="${t.id}"><div><strong>#${t.id}　${esc(t.title)}</strong><p>${time(t.chat.find((m) => !m.chat_only)?.time || t.chat[0].time, true)} · ${statusText[t.status]} · ${progressOf(t).headline}</p>${versionInfo(t)}</div></button><span class="spacer"></span><button data-task="${t.id}">查看任务 →</button></div>`
-        : releaseRow(t),
-    )
+    .filter((t) => t.is_task !== false && t.status === "done")
+    .map(releaseRow)
     .join("");
 }
 function moduleTag(kind) {
@@ -1347,7 +1343,7 @@ function render() {
   const panelVisible =
     hasPlan(t) && progressOpen && !matchMedia("(max-width:899px)").matches;
   $("main").innerHTML =
-    (page === 0 || feature
+    (page === 0 || page === 5 || feature
       ? ""
       : `<div class="heading"><h1>${esc(current.name)}</h1></div>`) +
     (current.kind === "business"
@@ -1356,13 +1352,15 @@ function render() {
         ? '<div id="warehouse">正在读取版本仓库…</div>'
         : page === COMPONENTS
           ? '<div id="componentLibrary">正在加载组件…</div>'
-          : page === 3
-            ? settingsPage()
-            : page
-              ? '<article class="card records">' +
-                (records() || emptyRecords()) +
-                "</article>"
-              : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
+          : page === 5
+            ? projects.view()
+            : page === 3
+              ? settingsPage()
+              : page
+                ? '<article class="card records">' +
+                  (records() || emptyRecords()) +
+                  "</article>"
+                : `<div class="workspace ${panelVisible ? "withProgress" : ""}">${chat(t)}${panelVisible ? timeline(t) : ""}</div>`);
   window.lucide?.createIcons();
   for (const b of document.querySelectorAll("main [data-nav]"))
     if (!can(+b.dataset.nav)) b.remove();
@@ -1375,6 +1373,7 @@ function render() {
       .querySelectorAll("[data-task]")
       .forEach((b) => (b.disabled = true));
   if (page === COMPONENTS) loadComponents();
+  if (page === 5) projects.restore();
   if (page === WAREHOUSE) loadWarehouse();
   if (page === 3) {
     if (sectionName === "models") loadModels();
@@ -1498,7 +1497,9 @@ async function refresh(force = false) {
   if (!r.ok) throw Error("数据库不可用");
   const data = await r.json(),
     v = data
-      .map((t) => [t.id, t.rev, t.editRev, t.beta_pin, t.live_pin].join("-"))
+      .map((t) =>
+        [t.id, t.rev, t.editRev, t.priority, t.beta_pin, t.live_pin].join("-"),
+      )
       .join();
   $("#health").textContent = "本机服务正常";
   $("#health").className = "";
