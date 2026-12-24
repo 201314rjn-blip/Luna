@@ -1,5 +1,22 @@
 # Luna 本机工作台
 
+Luna 是一款在 Windows 本机运行的多 Agent 协作开发工作台。通过对话整理需求、双向评审和拆分任务，在独立 Git 工作区开发单页应用，使用浏览器回归测试，再经过 BETA 验收和版本发布。
+
+项目采用 [ISC 许可证](LICENSE.md)。第三方依赖遵循各自的许可证。公开仓库仅提供源码和项目资源，不包含可用的服务密钥、账号或业务数据库。
+
+## 快速开始
+
+准备好下方运行环境后，在 PowerShell 执行以下命令。
+
+```powershell
+git clone https://github.com/201314rjn-blip/Luna.git
+Set-Location Luna
+npm.cmd ci --ignore-scripts
+npm.cmd start
+```
+
+首次启动后访问 [本机登录页](http://127.0.0.1:3780/login)，创建管理员并在系统管理中配置模型。调用外部模型时，相关需求、对话或代码可能发送给模型服务商并产生费用。请勿提交真实密钥、个人信息或运行目录。建议仅在本机或可信局域网运行。
+
 Windows 本机访问 [Luna](http://127.0.0.1:3780)。默认仅监听 IPv4 回环地址，可按下方说明启用 Wi-Fi 访问。业务服务用 Rust、Axum 和 tokio-postgres，前端为 HTML、CSS、JavaScript 和 Lucide 图标。npm 用于依赖管理及脚本，数据库由项目内的 PostgreSQL 17 二进制程序独立运行。
 
 ## Wi-Fi 登录
@@ -10,7 +27,7 @@ Windows 本机访问 [Luna](http://127.0.0.1:3780)。默认仅监听 IPv4 回环
 
 ## 运行
 
-在 <project-root> 使用 PowerShell。需要 Rust MSVC 工具链、Node.js、npm、Git（需可在 PATH 中找到）和有效的 DeepSeek API 密钥。
+在项目根目录使用 PowerShell。需要 Rust MSVC 工具链、Node.js、npm、Git（需可在 PATH 中找到）和有效的 DeepSeek API 密钥。浏览器测试需要 Microsoft Edge。
 
 - 启动用 `npm.cmd start`。首次安装依赖时可先执行 `npm.cmd ci --ignore-scripts`。终端保持运行，浏览器打开上面的链接。
 - 停止用 `npm.cmd stop`。在另一终端执行，等任务完成后再停止。没有设置开机自启。
