@@ -103,6 +103,7 @@ async function run(name, width, steps = [], isolation = false) {
     await context.route("**/*", (route) => {
       if (
         !loaded &&
+        route.request().frame() === page.mainFrame() &&
         route.request().url() === url &&
         route.request().isNavigationRequest()
       ) {
@@ -123,7 +124,7 @@ async function run(name, width, steps = [], isolation = false) {
     }
     const output = draw && page.locator("css=" + draw.selector);
     const initial = output && await readOutput(output);
-    if (isolation) {
+    const checkIsolation = async () => {
       const blocked = await page.evaluate(() => {
         try {
           localStorage.getItem("luna");
@@ -136,6 +137,9 @@ async function run(name, width, steps = [], isolation = false) {
         }
       });
       assert.ok(blocked, "未隔离站点存储");
+    };
+    if (isolation) {
+      await checkIsolation();
     } else if (!steps.length) {
       await page.locator("body").waitFor({ state: "visible" });
       assert.ok(
@@ -180,12 +184,40 @@ async function run(name, width, steps = [], isolation = false) {
             break;
           case "press":
             assert.ok(
-              ["Enter", "Escape", "Tab", "ArrowDown", "ArrowUp"].includes(
+              ["Enter", "Space", "Escape", "Tab", "ArrowDown", "ArrowUp"].includes(
                 s.value,
               ),
             );
             await el.press(s.value);
             break;
+          case "reload":
+            assert.equal(s.selector, "body");
+            assert.ok(!s.value && loaded && page.url() === url);
+            loaded = false;
+            await page.reload();
+            assert.ok(loaded && page.url() === url, "未重新加载候选页");
+            break;
+          case "empty":
+            await el.waitFor({ state: "attached" });
+            assert.equal(await el.count(), 1, "空内容须唯一定位");
+            assert.ok(await el.evaluate((node) => {
+              if (node.matches("input,textarea,select")) return node.value === "";
+              return node.textContent.trim() === "";
+            }), "目标内容不为空");
+            break;
+          case "isolated":
+            await el.waitFor({ state: "attached" });
+            await checkIsolation();
+            break;
+          case "nottext": {
+            const expected = s.value.trim();
+            assert.ok(expected, "排除的文案不能为空");
+            await el.waitFor({ state: "visible" });
+            const actual = (await el.innerText()).replace(/\s+/g, " ").trim();
+            assert.ok(actual && !actual.includes(expected.replace(/\s+/g, " ")),
+              "目标区域为空或仍包含应移除的文案");
+            break;
+          }
           case "visible":
           case "hidden":
           case "text":

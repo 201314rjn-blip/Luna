@@ -19,6 +19,22 @@
       </button>
       <div id="network" role="status">正在连接</div>
       <div class="spacer"></div>
+      <div id="modes" role="group" aria-label="用户工作模式" hidden>
+        <button
+          data-mode="simple"
+          aria-label="普通模式"
+          title="普通模式 · 日常使用"
+        >
+          <i data-lucide="coffee"></i>普通<span>模式</span>
+        </button>
+        <button
+          data-mode="pro"
+          aria-label="专业模式"
+          title="专业模式 · 全部已授权应用"
+        >
+          <i data-lucide="panels-top-left"></i>专业<span>模式</span>
+        </button>
+      </div>
       <button id="arrange" title="平铺窗口" aria-label="平铺窗口" hidden>
         <i data-lucide="columns-2"></i>
       </button>

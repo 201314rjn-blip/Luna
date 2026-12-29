@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 const html = `<html><body>
 <div id="profile">无脚本</div>
+<output id="out"></output><input value="有内容">
 <script>document.getElementById("profile").textContent =
   typeof requestAnimationFrame === "undefined" ? "无动画帧" :
   matchMedia("(prefers-reduced-motion: reduce)").matches ? "减少动画" :
@@ -26,8 +27,26 @@ const cases = [
     step("text", "#toggle", "折叠"),
     step("press", "#toggle", "Enter"),
     step("text", "#toggle", "展开"),
+    step("press", "#toggle", "Space"),
+    step("text", "#toggle", "折叠"),
   ],
   [step("text", "table:first-of-type", "第二行")],
+  [step("empty", "#out")],
+  [step("empty", "#toggle")],
+  [step("empty", "button")],
+  [step("empty", "input")],
+  [step("isolated", "body")],
+  [step("empty", "#missing")],
+  [step("nottext", "#toggle", "展开")],
+  [step("nottext", "#toggle", "折叠")],
+  [step("nottext", "#out", "标题")],
+  [
+    step("click", "#toggle"),
+    step("text", "#toggle", "展开"),
+    step("reload", "body"),
+    step("text", "#toggle", "折叠"),
+    step("isolated", "body"),
+  ],
 ].map((steps, i) => ({ name: String(i), steps }));
 for (const [profile, expected] of [
   ["移动视口", "390x800"],
@@ -51,7 +70,7 @@ const results = JSON.parse(
 );
 assert.deepEqual(
   results.filter((r) => !r.ok).map((r) => r.name),
-  ["2", "3", "4", "6"],
+  ["2", "3", "4", "6", "8", "9", "10", "12", "14", "15"],
 );
 assert.equal(results.length, cases.length + 3);
 console.log("Grouped assertions and strict actions OK");

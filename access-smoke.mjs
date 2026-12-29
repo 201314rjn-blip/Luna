@@ -172,7 +172,12 @@ try {
   await login(q, name, pwd);
   await q.goto(base + "/#app/3");
   await q.waitForSelector('#groups [data-open="2"]');
+  assert.equal(await q.getAttribute("body", "data-mode"), "simple");
   assert.equal(await q.locator("#groups button").count(), 2);
+  await q.click('#modes [data-mode="pro"]');
+  assert.equal(await q.locator("#groups button").count(), 2);
+  assert.equal(await q.locator('#groups [data-open="3"]').count(), 0);
+  await q.click('#modes [data-mode="simple"]');
   assert.equal(await q.locator("#frames iframe, [data-open='3']").count(), 0);
   await q.locator("#groups button").filter({ hasText: mod }).click();
   await q.frameLocator("#frames iframe").locator(".businessPage").waitFor();

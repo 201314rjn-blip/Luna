@@ -73,14 +73,28 @@ async fn plan(db: &Client, t: &Task) -> Result<Vec<Case>, String> {
         return parse(&json!({"cases":cases}).to_string(), n);
     }
     let prompt = format!(
-        r#"你是 Luna 测试官。只输出 JSON {{"cases":[{{"name":"具体操作和预期","kind":"功能","covers":[1],"steps":[{{"op":"text","selector":".result","value":"预期"}}]}}]}}。从最终需求独立推导预期，逐条检查所有功能及验收点，代码仅用于找定位器，缺失功能也写出会失败的断言。从可观察的状态变化验证结果，不能只断言按钮存在、整页含关键词或隐藏了从未出现的元素。先验证操作前提，再验证结果。需求中的示例值不等于固定答案。随机抽取且相邻不重复时，禁止写死点击后的某一句。若脚本使用内置 JSON 字符串数组，使用 draw（每次点击验证属于集合且与上次不同）、drawsingle（模拟仅首条）、drawempty（模拟空集合并验证默认文案不变）作为点击后的断言，selector 指向唯一可见输出，value 只填数组变量名。三种场景分开，不混用。covers 只写断言实际验证的条款序号，必须完整覆盖 1 到 {n}。3 至 18 个用例，kind 必须包含功能、异常、边界。仅对实际要求的行为检查可见性、错误输入与临界值；纯展示页验证内容和不应出现的状态，不虚构输入控件或业务规则。默认桌面环境。确需特定环境时，用例名必须以以下前缀之一加中文冒号开头：移动视口、极矮横幅视口、减少动画偏好、禁用 JavaScript、脚本初始化失败、禁用非必要视觉效果、requestAnimationFrame 不可用。不要声称模拟其他环境。text 不包含 aria-label 等属性内容。检查标签时用 visible 配合 [aria-label='名称']，正文须另行验证。降级场景中必须保留的内容用 visible，hidden 仅用于明确应消失的对象。逐条核对用例标题与断言方向。每例从全新网页开始，最多14步，selector 使用源码中实际存在的稳定 CSS，操作必须唯一定位，不要猜测 ID。文本、visible 至少一个可见匹配，hidden 所有匹配均不可见。严格确认内容在目标区域内，多值属性按词匹配。press 自带聚焦，测试键盘切换时先断言初始状态，不能用 click 聚焦造成重复触发。使用确定的合成输入，禁止使用真实个人资料或外部依赖。操作 click、fill、press（仅 Enter/Escape/Tab/ArrowDown/ArrowUp）、select，末步必须断言 draw、drawsingle、drawempty、visible、hidden、disabled、text（包含可见文本）、value（输入值相等）。每步只写 op、selector、value。value 一律使用 JSON 字符串，数字也要加双引号；click、visible、hidden、disabled 的 value 用空字符串。CSS 属性优先使用单引号避免 JSON 转义错误。covers 为整数数组，从 1 编号。避免重复步骤，优先生成简短、完整的测试计划，禁止在 JSON 前后添加说明。"#,
+        r#"你是 Luna 测试官。只输出 JSON {{"cases":[{{"name":"具体操作和预期","kind":"功能","covers":[1],"steps":[{{"op":"text","selector":".result","value":"预期"}}]}}]}}。从最终需求独立推导预期，逐条检查所有功能及验收点，代码仅用于找定位器，缺失功能也写出会失败的断言。从可观察的状态变化验证结果，不能只断言按钮存在、整页含关键词或隐藏了从未出现的元素。先验证操作前提，再验证结果。需求中的示例值不等于固定答案。随机抽取且相邻不重复时，禁止写死点击后的某一句。若脚本使用内置 JSON 字符串数组，使用 draw（每次点击验证属于集合且与上次不同）、drawsingle（模拟仅首条）、drawempty（模拟空集合并验证默认文案不变）作为点击后的断言，selector 指向唯一可见输出，value 只填数组变量名。三种场景分开，不混用。covers 只写断言实际验证的条款序号，必须完整覆盖 1 到 {n}。3 至 18 个用例，kind 必须包含功能、异常、边界。仅对实际要求的行为检查可见性、错误输入与临界值；纯展示页验证内容和不应出现的状态，不虚构输入控件或业务规则。默认桌面环境。确需特定环境时，用例名必须以以下前缀之一加中文冒号开头：移动视口、极矮横幅视口、减少动画偏好、禁用 JavaScript、脚本初始化失败、禁用非必要视觉效果、requestAnimationFrame 不可用。不要声称模拟其他环境。text 不包含 aria-label 等属性内容。检查标签时用 visible 配合 [aria-label='名称']，正文须另行验证。降级场景中必须保留的内容用 visible，hidden 仅用于明确应消失的对象。逐条核对用例标题与断言方向。每例从全新网页开始，最多14步，selector 使用源码中实际存在的稳定 CSS，操作必须唯一定位，不要猜测 ID。文本、visible 至少一个可见匹配，hidden 所有匹配均不可见。严格确认内容在目标区域内，多值属性按词匹配。press 自带聚焦，测试键盘切换时先断言初始状态，不能用 click 聚焦造成重复触发。使用确定的合成输入，禁止使用真实个人资料或外部依赖。操作 click、fill、press（仅 Enter/Space/Escape/Tab/ArrowDown/ArrowUp，空格写 Space；只有明确的键盘需求才使用 press，验证按钮点击用 click）、select，末步必须断言 draw、drawsingle、drawempty、visible、hidden、disabled、text（包含可见文本）、value（输入值相等）。每步只写 op、selector、value。value 一律使用 JSON 字符串，数字也要加双引号；click、visible、hidden、disabled 的 value 用空字符串。CSS 属性优先使用单引号避免 JSON 转义错误。covers 为整数数组，从 1 编号。避免重复步骤，优先生成简短、完整的测试计划，禁止在 JSON 前后添加说明。"#,
     );
-    let clauses = json!(t.board)
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v["clause"].clone())
-        .collect::<Value>();
+    let clauses = if t.board.is_empty() {
+        json!([{"编号":1,"条款":t.summary}])
+    } else {
+        json!(t.board)
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(i, v)| json!({"编号":i+1,"维度":v["dimension"],"条款":v["clause"]}))
+            .collect::<Value>()
+    };
+    let mut prompt = format!(
+        "{prompt}\n附加断言：empty 检查唯一存在的输出元素文本或输入框值确实为空；isolated 检查浏览器确实禁止站点存储、独立上下文无打开者窗口，selector 用 body。这两种断言可作末步，value 为空字符串。非空可见文案用 text。页面含交互控件时，至少一例实际操作控件并验证效果。输出前按条款编号逐条核对，covers 的并集必须精确包含 1 到 {n}。不遗漏技术约束和数据安全；针对离线存储隔离要求用 isolated 实测，业务行为仍须独立验证。"
+    );
+    prompt.push_str("\n初始为空的 output、提示区只用 empty，不能先断言 visible，因为没有内容时它可能没有尺寸。需要交互后再验证输出的用例必须在同一例中先操作。只检查已确认的异常与边界，不推断新提示或键盘快捷键。每个用例从初始状态独立运行，避免重复测试，优先 3 至 8 条精确用例。");
+    if t.dev_mode == Some(Mode::Quick) {
+        prompt.push_str("\n快速修改也必须独立输出至少三个对象。第一条 kind 功能验证改动后效果，第二条 kind 异常排除错误状态或旧文案残留，第三条 kind 边界检查相邻内容或原交互仍正常。只有一条需求时每条均填 covers:[1]。");
+        prompt.push_str("\n快速修改只核对修改目标和已有交互。页面大标题指可见主标题，head、title、meta 不是可见正文。修改文案后用 text 断言新文字。如需检查旧文案不残留，用 nottext 断言同一可见非空目标不含旧文字，value 填需排除的旧文字。绝不能用 text 匹配旧文字或用 hidden 检查已换文字的元素。");
+    }
+    prompt.push_str("\n需要验证刷新重置时，先操作并验证变化，再用 {\"op\":\"reload\",\"selector\":\"body\",\"value\":\"\"} 重新加载候选页，最后验证初始状态。仅以下 op 合法，禁止创造或缩写操作名。操作可选 click、fill、press、select、reload。断言可选 text、nottext、empty、visible、hidden、disabled、value、isolated、draw、drawsingle、drawempty。禁止脚本、等待指令、外链、任意导航。");
     let data = json!({"最终需求":t.summary,"条款":clauses,"源码":t.html});
     let body = json!({"messages":deepseek::messages(&prompt,data),"response_format":{"type":"json_object"},"thinking":{"type":"disabled"},"max_tokens":16384,"stream":false});
 
@@ -313,9 +327,28 @@ mod tests {
         }
     }
     #[test]
+    fn explicit_blank_assertions_are_checked_and_storage_is_not_implicit_coverage() {
+        let mut plan = examples();
+        plan["cases"][0]["steps"] = json!([{"op":"text","selector":"output","value":""}]);
+        plan["cases"][1]["steps"] = json!([{"op":"isolated","selector":"body"}]);
+        plan["cases"][2]["steps"] = json!([{"op":"nottext","selector":"h1","value":"旧标题"}]);
+        assert!(parse(&plan.to_string(), 2).is_err());
+        plan["cases"][1]["covers"] = json!([2]);
+        let cases = parse(&plan.to_string(), 2).unwrap();
+        assert_eq!(cases[0].steps[0].op, "empty");
+        assert_eq!(cases[1].steps[0].op, "isolated");
+        assert_eq!(cases[2].steps[0].op, "nottext");
+        plan["cases"][1]["steps"][0]["value"] = json!("unexpected");
+        assert!(parse(&plan.to_string(), 2).is_err());
+    }
+    #[test]
     fn malformed_steps_are_not_silently_dropped() {
         for bad in [
             json!({"op":"text","selector":"#out","value":null}),
+            json!({"op":"nottext","selector":"h1","value":""}),
+            json!({"op":"text","selector":"#out","value":" "}),
+            json!({"op":"reload","selector":"body","value":"example"}),
+            json!({"op":"reload","selector":"#out"}),
             json!({"op":"press","selector":"input","value":"F1"}),
             json!({"op":"hidden","selector":"a >> b"}),
             json!({"op":"value","selector":"#out"}),

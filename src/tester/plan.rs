@@ -76,25 +76,35 @@ struct RawStep {
 fn step(raw: Value) -> Result<ActionStep, &'static str> {
     let raw: RawStep =
         serde_json::from_value(raw).map_err(|_| "需要 op、selector 和可选 value 字段")?;
-    let op = raw.op.trim().to_ascii_lowercase();
+    let mut op = raw.op.trim().to_ascii_lowercase();
     let selector = raw.selector.trim().to_owned();
     if selector.is_empty() || selector.contains(">>") {
         return Err("需要单个 CSS 定位表达式");
     }
     let value = match raw.value {
+        Value::String(s) if op == "press" && matches!(s.as_str(), " " | "Spacebar") => {
+            "Space".to_string()
+        }
         Value::String(s) => s,
         Value::Number(n) => n.to_string(),
         Value::Bool(v) => v.to_string(),
-        Value::Null if matches!(op.as_str(), "click" | "visible" | "hidden" | "disabled") => {
+        Value::Null
+            if matches!(
+                op.as_str(),
+                "click" | "visible" | "hidden" | "disabled" | "empty" | "isolated" | "reload"
+            ) =>
+        {
             String::new()
         }
         _ => return Err("缺少有效的 value，空输入请明确填写空字符串"),
     };
     match op.as_str() {
+        "reload" if selector == "body" && value.is_empty() => {}
+        "reload" => return Err("刷新只允许使用 body，value 必须为空"),
         "press"
             if !matches!(
                 value.as_str(),
-                "Enter" | "Escape" | "Tab" | "ArrowDown" | "ArrowUp"
+                "Enter" | "Space" | "Escape" | "Tab" | "ArrowDown" | "ArrowUp"
             ) =>
         {
             return Err("press 按键不受支持");
@@ -106,12 +116,14 @@ fn step(raw: Value) -> Result<ActionStep, &'static str> {
             return Err("随机抽取需提供内置数组变量名");
         }
         "draw" | "drawsingle" | "drawempty" => {}
-        "text" if value.trim().is_empty() => return Err("text 断言不能为空"),
-        "click" | "visible" | "hidden" | "disabled" if !value.is_empty() => {
+        // A literal empty string means an empty output, never a substring match.
+        "text" if value.is_empty() => op = "empty".into(),
+        "text" | "nottext" if value.trim().is_empty() => return Err("文案断言不能仅含空白"),
+        "click" | "visible" | "hidden" | "disabled" | "empty" | "isolated" if !value.is_empty() => {
             return Err("此操作不接受 value，请用 text 或 value 验证具体结果");
         }
         "click" | "fill" | "press" | "select" | "visible" | "hidden" | "disabled" | "text"
-        | "value" => {}
+        | "empty" | "isolated" | "value" | "nottext" => {}
         _ => return Err("op 不在允许的操作列表内"),
     }
     Ok(ActionStep {
@@ -119,6 +131,17 @@ fn step(raw: Value) -> Result<ActionStep, &'static str> {
         selector,
         value,
     })
+}
+
+#[test]
+fn keyboard_space_variants_are_limited_to_press() {
+    for key in [" ", "Space", "Spacebar"] {
+        for op in ["press", "fill"] {
+            let action = step(json!({"op":op,"selector":"#field","value":key})).unwrap();
+            assert_eq!(action.value, if op == "press" { "Space" } else { key });
+        }
+    }
+    assert!(step(json!({"op":"press","selector":"body","value":"Control+R"})).is_err());
 }
 
 fn clause(v: &Value, n: usize) -> Option<usize> {
@@ -211,9 +234,12 @@ pub(super) fn parse(text: &str, n: usize) -> Result<Vec<Case>, String> {
         if !matches!(
             steps.last().unwrap().op.as_str(),
             "visible"
+                | "empty"
+                | "isolated"
                 | "hidden"
                 | "disabled"
                 | "text"
+                | "nottext"
                 | "value"
                 | "draw"
                 | "drawempty"

@@ -222,6 +222,9 @@ impl Task {
             .filter(|i| !i.locked)
             .map(|i| &i.dimension)
             .collect();
+        let question_rules = format!(
+            "{question_rules} 只评审当前版本的条款。历史意见已体现在当前条款中且无其他缺陷时，明确选通过，change 留空。修订必须实际改变条款，提交前逐项比较 change 与当前条款，不能原样复制。"
+        );
         format!(
             "你是 Luna {role}。对照原始需求和全案检查一致性，不添加无关功能。仅对 {} 各返回一条，禁止修改锁定项。即使只有一项也须用 checks 数组包裹，dimension 原样复制待审维度名。默认只允许这四个字符串字段，不返回协调说明、intent、reply 或其他字段。仅输出 JSON {{\"checks\":[{{\"dimension\":\"维度原名\",\"decision\":\"通过\",\"reason\":\"具体审查依据\",\"change\":\"\"}}]}}。decision 只能为通过、修订、询问。按用户明确要求、已锁定条款、可实现性依次核对。reason 指出条款依据及影响，不杜撰用户决定。合理时直接通过，不因措辞偏好修订。缺少授权或需改变交付范围时必须询问。修订时 change 必须是该项完整新条款，保留正确部分。其余 change 为空字符串。纯技术问题按既定业务要求修订，不向用户提问。需要用户决定业务规则时选询问，reason 写出具体问题和选项。每条简明扼要，不重复提问已解决的问题。{question_rules}",
             json!(open)
@@ -443,8 +446,13 @@ pub fn coordination_fixture() -> Task {
 fn coordinator_cannot_bypass_two_reviews() {
     let mut t = coordination_fixture();
     let before = json!(t.board);
+    let current = &t.board.iter().find(|item| !item.locked).unwrap().clause;
+    assert!(t.review_prompt().contains("修订必须实际改变条款"));
+    let unchanged =
+        json!({"dimension":"可验收性","decision":"修订","reason":"建议已采纳","change":current});
     let check = json!({"dimension":"可验收性","decision":"通过","reason":"包含可观察结果"});
     for invalid in [
+        unchanged,
         json!({"intent":"develop"}),
         json!({"checks":[check,check]}),
         json!({"dimension":"需求完整性","decision":"通过","reason":"已锁定"}),

@@ -74,7 +74,7 @@ const projects = (() => {
           terminated: 10,
         }[t.status] ?? 0
       );
-    return t.at < 3 ? 1 : t.suite?.indices.includes(t.at) ? 4 : 3;
+    return t.at < preparationCount(t) ? 1 : t.suite?.indices.includes(t.at) ? 4 : 3;
   }
   const badge = (t) =>
     `<span class="prBadge s${stage(t)}">${t.git?.rejected ? "验收退回" : t.status === "failed" ? "执行失败" : t.status === "pausing" ? "暂停中" : stages[stage(t)]}</span>`;
@@ -154,7 +154,7 @@ const projects = (() => {
   function item(t, compact = false) {
     const p = progressOf(t);
     return `<article class="prItem ${compact ? "compact" : ""}"><div class="prMain">
-    <div class="prMeta"><span>#${t.id}</span>${esc(moduleName(key(t)))} ${badge(t)}</div>
+    <div class="prMeta"><span>#${t.id}</span>${esc(moduleName(key(t)))} ${modeName(t)} ${badge(t)}</div>
     <button class="prTitle" data-inspect="${t.id}">${esc(t.title || label(t))}</button>
     <div class="prSub">${esc(current(t))}</div>
     ${p.planned && !p.done ? `<div class="prMeter" title="已完成 ${p.completed} / ${p.total} 步"><i style="width:${p.percent}%"></i></div>` : ""}</div>

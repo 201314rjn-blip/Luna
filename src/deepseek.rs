@@ -10,11 +10,11 @@ pub(super) fn messages(rules: &str, data: Value) -> Value {
 }
 fn payload(t: &Task, model: &str, evidence: Option<&Value>) -> Value {
     // Each developer step returns the whole page, including the previous code.
-    let limit = match t.at {
-        1 => 4096,
-        0 | 2 => 2048,
-        _ if t.html.len() > 32 * 1024 => 65536,
-        _ => 32768,
+    let limit = match t.model_role() {
+        3 if t.html.len() > 32 * 1024 => 65536,
+        3 => 32768,
+        _ if t.at == 1 => 4096,
+        _ => 2048,
     };
     let (mut rules, mut data) = t.prompt_parts();
     if t.butler_pending
@@ -30,7 +30,7 @@ fn payload(t: &Task, model: &str, evidence: Option<&Value>) -> Value {
         "thinking":{"type":"disabled"},
         "max_tokens":limit
     });
-    if t.model_role() == 0 || t.at == 1 {
+    if matches!(t.model_role(), 0 | 1 | 5) {
         body["response_format"] = json!({"type":"json_object"})
     }
     body
@@ -119,10 +119,13 @@ pub async fn model(
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
         return Ok(match t.model_role() {
+            0 if t.checking_plan() => json!({"decision":"通过","reason":"依赖顺序正确，已覆盖关联操作。"}).to_string(),
             4 if evidence.is_some_and(|e|e.data["检索结果"].is_array()) => "已查询公开网页 [1]。".into(),
             4 if evidence.is_some() => "已获取上海天气预报。".into(),
             4 => if t.chat.last().unwrap()["text"]=="谢谢" {"不客气！".into()}else{"你好，很高兴见到你。".into()},
             0 => match t.chat.last().and_then(|m| m["text"].as_str()) {
+                Some("isolated-history-complex") => json!({"intent":"develop","mode":"complex","reply":"按阶段开发"}).to_string(),
+                Some("修改标题文字") => json!({"intent":"develop","mode":"quick","change":"修改标题文字","acceptance":"标题为新版","reply":"仅更新标题"}).to_string(),
                 Some("全网搜索 Rust 官方文档") => json!({"intent":"chat","lookup":{"kind":"web","query":"Rust 官方文档"}}).to_string(),
                 Some("天气如何") => json!({"intent":"chat","lookup":{"kind":"weather","query":""}}).to_string(),
                 Some("上海天气") => json!({"intent":"chat","lookup":{"kind":"weather","query":"上海"}}).to_string(),
@@ -147,7 +150,9 @@ pub async fn model(
                 },
             ),
             1 => super::review::draft_fixture("测试需求"),
+            2 if t.dev_mode == Some(super::Mode::Complex) => json!(["商品列表","入库和出库","统计和联动"]).to_string(),
             2 => json!(["完成测试"]).to_string(),
+            3 if t.dev_mode == Some(super::Mode::Quick) => t.html.replace("测试功能", "新版"),
             3 if t.chat[0]["text"]=="isolated-history-regression" => format!(
                 r#"<html><body><input id="n"><button onclick="document.querySelector('output').innerText=Number(n.value) {} 0?'正确':'错误'">验证</button><output></output></body></html>"#,
                 if t.suite.indices.is_empty(){">"}else{">="}
@@ -159,7 +164,7 @@ pub async fn model(
         });
     }
     let body = payload(t, "", evidence.map(|e| &e.data));
-    if t.at == 1 && !t.butler_pending {
+    if t.at == 1 && matches!(t.model_role(), 0 | 1 | 5) {
         super::agents::call_checked(db, t.model_role(), body, None, |text| {
             t.validate_review_response(text)
         })
@@ -342,6 +347,20 @@ mod tests {
             );
             assert_eq!(body.get("response_format").is_some(), at <= 1);
         }
+    }
+    #[test]
+    fn quick_development_has_full_html_budget_even_at_step_one() {
+        let t = Task {
+            dev_mode: Some(crate::Mode::Quick),
+            at: 1,
+            steps: vec!["范围".into(), "修改".into()],
+            html: "a".repeat(40000),
+            ..Default::default()
+        };
+        let body = payload(&t, "deepseek-flash", None);
+        assert_eq!(body["max_tokens"], 65536);
+        assert!(body.get("response_format").is_none());
+        assert!(body.to_string().contains("Luna 技术官"));
     }
     #[test]
     fn large_page_retry() {

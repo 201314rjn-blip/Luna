@@ -27,8 +27,10 @@ pub async fn init(db: &Client) -> Result<(), tokio_postgres::Error> {
 }
 
 #[cfg(test)]
+tokio::task_local! { pub static LIVE_TEST_KEY: String; }
+#[cfg(test)]
 fn default_key() -> String {
-    String::new()
+    LIVE_TEST_KEY.try_with(Clone::clone).unwrap_or_default()
 }
 #[cfg(not(test))]
 fn default_key() -> String {

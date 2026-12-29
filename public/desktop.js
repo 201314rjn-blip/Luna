@@ -18,6 +18,9 @@ const symbols = {
   6: "flask-conical",
   "-2": "component",
   "-3": "archive",
+  preview: "monitor-play",
+  pending: "clipboard-check",
+  apps: "layout-grid",
 };
 const businessIcons = [
   "briefcase-business",
@@ -30,6 +33,8 @@ const businessIcons = [
 ];
 const wallpapers = { dusk: "星河暮色", dawn: "樱色晨光", lake: "月下湖畔" };
 let user,
+  mode,
+  work,
   order,
   pins,
   active = null,
@@ -37,6 +42,9 @@ let user,
   noticeTimer;
 const windows = new Map();
 const moduleFor = (id) => user?.modules.find((m) => m.id === id);
+const simpleNames = { 0: "Luna 对话", 5: "我的项目" };
+const appName = (m) => (mode === "simple" && simpleNames[m.id]) || m.name;
+const layoutKey = (name) => (mode === "simple" ? "simple." : "") + name;
 const key = (name) => "luna.os." + user.id + "." + name;
 function read(name, fallback) {
   try {
@@ -82,7 +90,7 @@ function tile(m) {
     '<span class="tile" data-tone="' +
     tone +
     '" style="--hue:' +
-    ((m.id * 53 + 160) % 360) +
+    (((Number(m.id) || 0) * 53 + 160) % 360) +
     '">' +
     icon(image) +
     badge(m.id) +
@@ -90,45 +98,103 @@ function tile(m) {
   );
 }
 function appButton(m, dock = false) {
+  const name = esc(appName(m));
   return (
-    '<button type="button" data-open="' +
+    '<button type="button" ' +
+    (m.kind === "shortcut" ? 'data-tool="' : 'data-open="') +
     m.id +
     '" title="' +
-    esc(m.name) +
+    name +
     '" aria-label="' +
-    esc(m.name) +
+    name +
     '"' +
     (windows.has(m.id) ? ' class="running"' : "") +
     (m.id === active ? ' aria-current="page"' : "") +
     ">" +
     tile(m) +
-    (dock ? "" : '<span class="label">' + esc(m.name) + "</span>") +
+    (dock ? "" : '<span class="label">' + name + "</span>") +
     "</button>"
   );
 }
 function ordered() {
-  return [...new Set([...order, ...user.modules.map((m) => m.id)])]
-    .map(moduleFor)
+  let items = user.modules;
+  if (mode === "simple") {
+    const business = items.filter((m) => m.kind === "business");
+    items = [moduleFor(0), moduleFor(5)].filter(Boolean);
+    const add = (id, name) => items.push({ id, name, kind: "shortcut" });
+    if (moduleFor(6)) add("preview", "应用预览");
+    if (moduleFor(0) || moduleFor(6)) add("pending", "待我确认");
+    if (items.length) add("apps", "我的应用");
+    else if (moduleFor(2)) items.push(moduleFor(2));
+    items.push(...business);
+  }
+  const available = new Map(items.map((m) => [m.id, m]));
+  return [...new Set([...order, ...available.keys()])]
+    .map((id) => available.get(id))
     .filter(Boolean);
+}
+function setMode(value) {
+  mode = ["simple", "pro"].includes(value)
+    ? value
+    : user.admin
+      ? "pro"
+      : "simple";
+  order = read(layoutKey("order"), []);
+  pins = read(
+    layoutKey("pins"),
+    mode === "simple" ? [0, 5, 2] : [0, 5, 2, 6, 4, 3],
+  );
+  if (!Array.isArray(order)) order = [];
+  if (!Array.isArray(pins)) pins = [];
+  document.body.dataset.mode = mode;
+  $("#modes").hidden = false;
+  for (const b of document.querySelectorAll("#modes button"))
+    b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  for (const w of windows.values()) {
+    pinState(w);
+    const name = appName(moduleFor(w.id));
+    w.node.setAttribute("aria-label", name);
+    w.frame.title = w.node.querySelector(".appTitle strong").textContent = name;
+  }
+  renderDesktop();
+}
+function changeMode(value, persist = true) {
+  if (!user || value === mode) return;
+  $("#panel").close();
+  setMode(value);
+  if (persist) save("mode", mode);
+  showDesktop();
+  $("#desktop").scrollTop = 0;
 }
 function renderDesktop() {
   const apps = ordered();
+  const simple = mode === "simple";
+  const headings = {
+    base: simple ? "我的工作" : "底座应用",
+    business:
+      simple && !apps.some((m) => m.id === "apps") ? "我的应用" : "业务应用",
+  };
   $("#groups").innerHTML =
     ["base", "business"]
       .map((kind) => {
-        const items = apps.filter((m) => m.kind === kind);
+        const items = apps.filter(
+          (m) => m.kind === kind || (kind === "base" && m.kind === "shortcut"),
+        );
         if (!items.length) return "";
         return (
           '<section class="group" data-kind="' +
           kind +
           '"><h2>' +
-          (kind === "base" ? "底座应用" : "业务应用") +
+          headings[kind] +
           '</h2><div class="grid">' +
           items.map((m) => appButton(m)).join("") +
           "</div></section>"
         );
       })
-      .join("") || "<p>当前角色尚未获分配应用，请联系管理员。</p>";
+      .join("") ||
+    (simple && user.modules.length
+      ? '<p>你的应用在专业模式中。</p><button class="switchPro" data-mode="pro">切换到专业模式</button>'
+      : "<p>当前角色尚未获分配应用，请联系管理员。</p>");
   $("#bell").hidden = !moduleFor(2);
   $("#bell").querySelector("sup")?.remove();
   $("#bell").insertAdjacentHTML("beforeend", badge(2));
@@ -398,9 +464,9 @@ function createWindow(m) {
     bar = node.querySelector(".titlebar");
   const w = { id: m.id, node, frame, maximized: false };
   node.dataset.app = m.id;
-  node.setAttribute("aria-label", m.name);
+  node.setAttribute("aria-label", appName(m));
   node.querySelector(".appTitle").innerHTML =
-    tile(m) + "<strong>" + esc(m.name) + "</strong>";
+    tile(m) + "<strong>" + esc(appName(m)) + "</strong>";
   pinState(w);
   for (const edge of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) {
     const h = document.createElement("span");
@@ -424,13 +490,13 @@ function createWindow(m) {
     pins = pins.includes(m.id)
       ? pins.filter((id) => id !== m.id)
       : [...pins, m.id];
-    save("pins", pins);
+    save(layoutKey("pins"), pins);
     pinState(w);
     renderDock();
     notify(pins.includes(m.id) ? "已固定到 Dock" : "已取消固定");
   };
   restoreBox(w);
-  frame.title = m.name;
+  frame.title = appName(m);
   frame.src = "/workspace?app=" + m.id;
   windows.set(m.id, w);
   stage.append(node);
@@ -484,10 +550,56 @@ function followRoute() {
 }
 function panel(title, content) {
   if (!user) return;
+  delete $("#panel").dataset.tool;
   $("#panel h2").textContent = title;
   $("#body").innerHTML = content;
   draw();
   $("#panel").showModal();
+}
+function workList(tool) {
+  if (tool === "apps") {
+    return (
+      ordered()
+        .filter((m) => m.kind === "business")
+        .map(
+          (m) =>
+            appButton(m) +
+            (m.releases || [])
+              .map(
+                (f) =>
+                  `<button class="featureLink" data-open="${m.id}" data-feature="${f.id}">${icon("corner-down-right")}${esc(f.label)}</button>`,
+              )
+              .join(""),
+        )
+        .join("") ||
+      "<p>暂无可用的业务应用。获得授权后，应用和已发布的功能会显示在这里。</p>"
+    );
+  }
+  if (!work) return "<p>正在读取任务…</p>";
+  const preview = tool === "preview";
+  const rows = work[tool];
+  if (!rows.length)
+    return preview
+      ? "<p>暂无可预览的版本。应用构建完成后会显示在这里。</p>"
+      : "<p>目前没有需要你确认的事项。</p>";
+  return rows
+    .map(({ id, title, action, app }) => {
+      const label = `<span><strong>${esc(title)}</strong><small>${preview ? "版本 v" : "任务 #"}${id}</small></span>`;
+      if (preview)
+        return `<a class="workRow" href="/beta/${id}" target="_blank" rel="noopener">${label}预览 ${icon("external-link")}</a>`;
+      const target =
+        app === 6
+          ? `data-open="6" data-locate="${id}"`
+          : `data-open="0" data-task="${id}"`;
+      return `<button class="workRow" ${target}>${label}${action} ${icon("chevron-right")}</button>`;
+    })
+    .join("");
+}
+function showTool(id) {
+  const tool = ordered().find((m) => m.kind === "shortcut" && m.id === id);
+  if (!tool) return;
+  panel(tool.name, workList(id));
+  $("#panel").dataset.tool = id;
 }
 function showSearch() {
   if (!user || $("#panel").open) return;
@@ -500,7 +612,11 @@ function showSearch() {
     const q = input.value.trim().toLowerCase();
     const hits = [];
     for (const m of ordered()) {
-      if (m.name.toLowerCase().includes(q)) hits.push(appButton(m));
+      if (
+        appName(m).toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q)
+      )
+        hits.push(appButton(m));
       if (q)
         for (const f of m.releases || [])
           if (f.label.toLowerCase().includes(q))
@@ -534,17 +650,13 @@ function applyWall(name) {
   document.body.dataset.wall = Object.hasOwn(wallpapers, name) ? name : "dusk";
 }
 function init() {
-  order = read("order", []);
-  pins = read("pins", [0, 5, 2, 6, 4, 3]);
-  if (!Array.isArray(order)) order = [];
-  if (!Array.isArray(pins)) pins = [];
   applyWall(read("wall", "dusk"));
   $("#profile").textContent = Array.from(user.username)
     .slice(0, 2)
     .join("")
     .toUpperCase();
   $("#profile").title = user.username;
-  renderDesktop();
+  setMode(read("mode", null));
   followRoute();
 }
 function updateBadges(tasks) {
@@ -553,12 +665,23 @@ function updateBadges(tasks) {
     mark = Number(localStorage["read-" + user.id] || 0);
   } catch {}
   const counts = { 2: 0, 4: 0, 5: 0, 6: 0 };
+  const pending = [],
+    preview = [];
   for (const t of tasks) {
     if (t.is_task === false) continue;
+    const item = { id: t.id, title: t.feature_name || t.title || "未命名需求" };
+    if (moduleFor(0) && ["confirming", "waiting"].includes(t.status))
+      pending.push({
+        ...item,
+        app: 0,
+        action: t.status === "confirming" ? "确认需求" : "补充需求",
+      });
     if (t.logs?.at(-1)?.time > mark) counts[2]++;
     if (["running", "pausing", "paused", "confirming"].includes(t.status))
       counts[5]++;
-    if (t.status !== "done" || !t.build || t.published) continue;
+    if (t.status !== "done" || !t.build) continue;
+    if (moduleFor(6)) preview.push(item);
+    if (t.published || t.live_pin === t.id) continue;
     const v = t.git || {};
     if (v.rejected) continue;
     const verified = t.beta_pin === t.id && t.verified === t.build.sha256;
@@ -569,7 +692,23 @@ function updateBadges(tasks) {
       (v.merged || verified)
     )
       counts[4]++;
-    else if (!v.merged) counts[6]++;
+    else if (!v.merged) {
+      counts[6]++;
+      if (moduleFor(6)) pending.push({ ...item, app: 6, action: "验收" });
+    }
+  }
+  counts.pending = pending.length;
+  const next = { pending, preview };
+  const tool = $("#panel").dataset.tool;
+  const old = work;
+  work = next;
+  if (
+    $("#panel").open &&
+    tool &&
+    JSON.stringify(old?.[tool]) !== JSON.stringify(next[tool])
+  ) {
+    $("#body").innerHTML = workList(tool);
+    draw();
   }
   if (JSON.stringify(counts) !== JSON.stringify(badges)) {
     badges = counts;
@@ -589,6 +728,8 @@ async function sync() {
       return location.reload();
     else if (JSON.stringify(user.modules) !== JSON.stringify(session.modules)) {
       user = session;
+      work = null;
+      badges = {};
       for (const [id, entry] of windows)
         if (!moduleFor(id)) {
           dismissWindow(entry, true);
@@ -596,7 +737,7 @@ async function sync() {
       if ($("#panel").open) $("#panel").close();
       renderDesktop();
     }
-    if (user.modules.some((m) => [2, 4, 5, 6].includes(m.id))) {
+    if (user.modules.some((m) => [0, 2, 4, 5, 6].includes(m.id))) {
       const r = await fetch("/api/tasks", {
         headers: { "X-Luna-Account": String(user.id) },
       });
@@ -638,7 +779,7 @@ $("#profile").onclick = () => {
   if (!user) return;
   panel(
     user.username,
-    (moduleFor(3)
+    (mode === "pro" && moduleFor(3)
       ? '<button data-open="3">' + icon("settings") + "系统管理</button>"
       : "") +
       '<button id="logout">' +
@@ -651,8 +792,12 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   const d = b.dataset;
-  if (d.open != null)
-    openApp(+d.open, d.feature ? { feature: +d.feature } : null);
+  if (d.mode) changeMode(d.mode);
+  if (d.tool) showTool(d.tool);
+  if (d.open != null) {
+    const field = ["feature", "task", "locate"].find((k) => d[k]);
+    openApp(+d.open, field ? { [field]: +d[field] } : null);
+  }
   if (d.home != null) showDesktop();
   if (d.wall) {
     applyWall(d.wall);
@@ -684,20 +829,29 @@ function move(from, to) {
   )
     return;
   const ids = ordered().map((m) => m.id);
-  const start = ids.indexOf(+from.dataset.open),
-    end = ids.indexOf(+to.dataset.open);
+  const id = (b) => b.dataset.tool || +b.dataset.open;
+  const start = ids.indexOf(id(from)),
+    end = ids.indexOf(id(to));
+  if (start < 0 || end < 0) return;
   ids.splice(end, 0, ...ids.splice(start, 1));
   order = ids;
-  save("order", order);
+  save(layoutKey("order"), order);
   renderDesktop();
-  $("#groups [data-open='" + from.dataset.open + "']")?.focus({
+  $(
+    "#groups [data-" +
+      (from.dataset.tool ? "tool" : "open") +
+      "='" +
+      id(from) +
+      "']",
+  )?.focus({
     preventScroll: true,
   });
 }
 $("#groups").onkeydown = (e) => {
   if (e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
     e.preventDefault();
-    const b = e.target.closest("button");
+    const b = e.target.closest(".grid button");
+    if (!b) return;
     move(
       b,
       e.key === "ArrowLeft" ? b.previousElementSibling : b.nextElementSibling,
@@ -705,7 +859,7 @@ $("#groups").onkeydown = (e) => {
   }
 };
 $("#groups").onpointerdown = (e) => {
-  const b = e.target.closest("button");
+  const b = e.target.closest(".grid button");
   if (!b || e.button !== 0 || !e.isPrimary) return;
   const x = e.clientX,
     y = e.clientY;
@@ -757,6 +911,7 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("hashchange", followRoute);
 window.addEventListener("storage", (e) => {
   if (e.key === "luna.auth") location.reload();
+  if (user && e.key === key("mode")) changeMode(read("mode", null), false);
 });
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();

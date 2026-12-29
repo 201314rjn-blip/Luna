@@ -86,16 +86,22 @@ const icon = (n) => '<i data-lucide="' + n + '"></i>',
       minute: "2-digit",
       hour12: false,
     });
-const stepRole = (t, i) =>
-  t.suite?.indices.includes(i)
-    ? i === t.at
-      ? (t.suite.triage?.role ?? 6)
-      : 6
-    : i === 1 && t.review?.coordinate
-      ? 0
-      : i === 1 && t.review?.turns % 2 === 0
-        ? 5
-        : Math.min(i, 3);
+const developmentModes = {
+  quick: { name: "快速修改", prep: 1 },
+  standard: { name: "标准开发", prep: 3 },
+  complex: { name: "复杂项目", prep: 4 },
+};
+const preparationCount = (t) => developmentModes[t.dev_mode]?.prep ?? 3;
+const modeName = (t) => developmentModes[t.dev_mode]?.name || "";
+const confirmed = (t) => t.at >= (t.dev_mode === "quick" ? 1 : 2);
+function stepRole(t, i) {
+  if (t.suite?.indices.includes(i))
+    return i === t.at ? (t.suite.triage?.role ?? 6) : 6;
+  if (i >= preparationCount(t)) return 3;
+  if (i === 3 || (i === 1 && t.review?.coordinate)) return 0;
+  if (i === 1 && t.review?.turns % 2 === 0) return 5;
+  return i;
+}
 const activeRole = (t) => (t.butler_pending ? 4 : stepRole(t, t.at));
 function avatar(i, size = 68) {
   if (i === 6)
@@ -172,9 +178,9 @@ document.addEventListener("change", (e) => {
   picker.title = picker.querySelector("span").textContent =
     selected?.name || "选择业务模块";
 });
-// The first three persisted steps are the handoffs before the development plan.
-const prepCount = 3;
+// Older tasks have the three standard handoffs and no development mode.
 function progressOf(t) {
+  const prepCount = preparationCount(t);
   const planned = t.steps.length > prepCount;
   const start = planned ? prepCount : 0;
   const total = t.steps.length - start;
@@ -205,7 +211,7 @@ function progressOf(t) {
       : t.review?.coordinate
         ? "总指挥正在核对你的需求"
         : t.status === "confirming"
-          ? "请确认方案 V" + t.proposal_no + " 后开始拆分"
+          ? "请确认方案 V" + t.proposal_no + (t.dev_mode === "quick" ? " 后开始修改" : " 后开始拆分")
           : done
             ? "全部步骤已完成"
             : t.steps[index];
@@ -230,8 +236,8 @@ function progressLabel(t, i) {
   if (t.status === "terminated") return i === t.at ? "已终止" : "未执行";
   if (i > t.at) return "待执行";
   return t.status === "running"
-    ? i >= prepCount
-      ? "开发中"
+    ? i >= preparationCount(t)
+      ? t.suite?.indices.includes(i) ? "测试中" : "开发中"
       : "进行中"
     : statusText[t.status];
 }
@@ -287,7 +293,7 @@ function deliveryOf(t) {
   const tests = new Set(t.suite?.indices);
   const dev = t.steps
     .map((_, i) => i)
-    .filter((i) => i >= prepCount && !tests.has(i));
+    .filter((i) => i >= preparationCount(t) && !tests.has(i));
   const completed = dev.filter((i) => i < t.at).length;
   const report = t.suite?.reports.at(-1);
   const matches =
@@ -318,7 +324,7 @@ function deliveryOf(t) {
       ? 4
       : testing
         ? 3
-        : Math.min(2, Math.max(0, t.at - 1));
+        : t.at >= preparationCount(t) ? 2 : t.at >= 2 ? 1 : 0;
   const development =
     20 + Math.floor((35 * completed) / Math.max(dev.length, 1));
   const percent = [0, 10, development, 55, 70, live ? 100 : 85][step];
@@ -338,13 +344,13 @@ function deliveryOf(t) {
   };
   const runningLabel = building
     ? "构建入库中"
-    : ["需求评审中", "任务拆分中", "功能开发中", "自动测试中"][step];
+    : ["需求评审中", t.at === 3 ? "计划复核中" : "任务拆分中", "功能开发中", "自动测试中"][step];
   const label =
     finishedLabels[released] ||
     (t.status === "running" ? runningLabel : statusText[t.status]);
   const rows = [
     ["需求确认", t.proposal_no ? "方案 V" + t.proposal_no : ""],
-    ["任务拆分", ""],
+    [t.dev_mode === "complex" ? "拆分与复核" : "任务拆分", ""],
     ["功能开发", dev.length ? completed + " / " + dev.length : ""],
     [
       "自动测试",
@@ -358,6 +364,7 @@ function deliveryOf(t) {
     ["正式发布", live || history ? label : ""],
   ];
   return {
+    quick: t.dev_mode === "quick",
     step,
     rows,
     mode,
@@ -393,6 +400,7 @@ function deliveryStages(d) {
     '<ol class="deliveryStages">' +
     d.rows
       .map(([name, count], i) => {
+        if (i === 1 && d.quick) return "";
         const unknown = i === 3 && d.released && !d.matches;
         const state =
           unknown || (i === 5 && d.history)
@@ -429,17 +437,18 @@ function timeline(t, inline = false) {
   const req = "REQ-" + year + String(t.id).padStart(3, "0");
   const open =
     $(".handoffs")?.open && $(".handoffs")?.dataset.for === String(t.id);
+  const prepCount = preparationCount(t);
   const preparation = stepRows(t, 0, prepCount);
   const steps = p.planned
-    ? `${stepRows(t, prepCount, t.steps.length)}<details class="handoffs" data-for="${t.id}" ${open ? "open" : ""}><summary>需求准备 <span>3 / 3 已完成</span></summary>${preparation}</details>`
+    ? `${stepRows(t, prepCount, t.steps.length)}<details class="handoffs" data-for="${t.id}" ${open ? "open" : ""}><summary>需求准备 <span>${prepCount} / ${prepCount} 已完成</span></summary>${preparation}</details>`
     : preparation +
-      '<p class="notPlanned">指挥官完成拆分后，这里会列出开发步骤。</p>';
+      `<p class="notPlanned">${t.dev_mode === "quick" ? "确认后直接交给技术官修改，再由测试官验证。" : t.dev_mode === "complex" ? "总指挥复核计划后，这里会列出各阶段的开发步骤。" : "指挥官完成拆分后，这里会列出开发步骤。"}</p>`;
   const report = t.suite?.reports.length || t.suite?.triage?.events?.length;
   const version = t.build ? "v" + t.id : "尚未构建";
   return `<article class="card progress" id="plan" data-requirement="${t.id}"><h2>${icon("list-tree")}当前需求<span class="spacer"></span><button data-nav="5">全部任务 ${icon("chevron-right")}</button></h2>
   <div class="scroll">
     <div class="taskIdentity"><strong title="${esc(t.title)}">${esc(t.title)}</strong></div>
-    <div class="deliveryId"><span>${req}</span>${linked ? "<span>" + esc(linked.name) + "</span>" : ""}</div>
+    <div class="deliveryId"><span>${req}</span>${modeName(t) ? "<span>" + modeName(t) + "</span>" : ""}${linked ? "<span>" + esc(linked.name) + "</span>" : ""}</div>
     <div class="stageBox state-${d.mode}" role="status">
       <div class="stageTitle"><strong>整体交付进度</strong><b>${d.percent}%</b></div>
       <div class="meter" role="progressbar" aria-label="整体交付进度" aria-valuenow="${d.percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${d.percent}%"></div></div>
@@ -450,7 +459,7 @@ function timeline(t, inline = false) {
     <div class="deliveryActions">
     ${deliveryActions(t, d)}
     ${report ? '<button class="outline" id="showReport">' + icon("clipboard-list") + "查看测试报告</button>" : ""}
-    ${t.summary && t.status !== "confirming" ? '<button class="outline" id="summary">' + icon("file-text") + (t.at >= 2 ? "查看最终方案" : "查看需求草稿") + "</button>" : ""}
+    ${t.summary && t.status !== "confirming" ? '<button class="outline" id="summary">' + icon("file-text") + (confirmed(t) ? "查看最终方案" : "查看需求草稿") + "</button>" : ""}
     </div>
     ${
       p.done
@@ -719,7 +728,7 @@ function composer(t) {
   return `<form class="composer">
  ${upgradeFrom === id ? `<div class="upgradeHint">基于 v${id} 开发同一功能的新版本 <button type="button" id="cancelUpgrade">取消</button></div>` : ""}
  <textarea rows="1" maxlength="3500" aria-label="输入需求" placeholder="${t ? "继续与 Luna 对话…" : "给 Luna 发送消息"}" title="Enter 发送，Shift + Enter 换行">${esc(draft)}</textarea>
- <label class="autoDevelop"><input type="checkbox" id="autoDevelop" ${automatic.has(id) ? "checked" : ""}>本次评审通过后自动开发</label>
+ <label class="autoDevelop"><input type="checkbox" id="autoDevelop" ${automatic.has(id) ? "checked" : ""}>本次方案就绪后自动开发</label>
  <div class="tools">
  ${modulePicker(t)}
  <button class="add" type="button" title="插入模板" aria-label="插入模板" aria-expanded="false" aria-controls="templates">${icon("plus")}</button>
@@ -872,7 +881,9 @@ function activeSpeaker(t) {
             ? "正在协调尚未解决的争议…"
             : t.review
               ? `第 ${t.review.turns + 1} 次评审 · ${agent === 5 ? "正在核对需求与验收条件…" : "正在复核副总指挥的意见…"}`
-              : work[agent];
+              : t.dev_mode === "complex" && t.at === 3
+                ? "正在复核阶段计划、需求覆盖和步骤依赖…"
+                : work[agent];
   return `<div class="message liveAgent" role="status" aria-label="Luna ${roles[agent]}">${speaker(agent)}<div class="bubble">${esc(line)}</div></div>`;
 }
 function testReport(t) {
@@ -920,6 +931,7 @@ ${x.question ? `<p class="decision">${esc(x.question)}</p>` : ""}</div></details
   return `<section class="reviewBoard" aria-label="逐项评审"><div class="reviewHeading">逐项评审 <span>已锁定 ${locked} / ${entries.length}</span></div>${entries.join("")}</section>`;
 }
 function proposalCard(t, review) {
+  const quick = t.dev_mode === "quick";
   const expanded = $(`[data-proposal="${t.id}"] > details`)?.open;
   const moduleName =
     businessModule(t.module_id)?.name ||
@@ -927,11 +939,12 @@ function proposalCard(t, review) {
   return `<section class="proposal" aria-label="需求确认" data-proposal="${t.id}">
     <div class="proposalTop">${icon("clipboard-check")}需求确认 <span>V${t.proposal_no}</span><small>待确认</small></div>
     <h3>${esc(t.title)}</h3>
-    <div class="proposalModule">${icon("blocks")}${esc(moduleName)}</div>
+    <div class="proposalModule">${icon("blocks")}${modeName(t) ? modeName(t) + " · " : ""}${esc(moduleName)}</div>
     <div class="reply">${replyText(t.summary)}</div>
-    <div class="reviewed">${avatar(1, 25)}${avatar(5, 25)}副指挥与副总指挥已达成一致</div>
-    ${reviewBoard(t)}<details ${expanded ? "open" : ""}><summary>查看评审过程</summary>${review}</details>
-    <div class="proposalActions"><small>确认后将拆分任务并开始开发</small>
+    ${quick ? `<div class="reviewed">${avatar(0, 25)}总指挥已整理本次修改范围</div>` :
+    `<div class="reviewed">${avatar(1, 25)}${avatar(5, 25)}副指挥与副总指挥已达成一致</div>
+    ${reviewBoard(t)}<details ${expanded ? "open" : ""}><summary>查看评审过程</summary>${review}</details>`}
+    <div class="proposalActions"><small>${quick ? "确认后直接修改并回归测试" : t.dev_mode === "complex" ? "确认后分阶段拆分，复核通过后开发" : "确认后将拆分任务并开始开发"}</small>
       <button class="outline" id="reviseProposal">修改需求</button>
       <button class="primary" data-action="confirm" data-id="${t.id}">${icon("check")}确认并开发</button>
     </div>
@@ -1005,7 +1018,7 @@ function chat(t) {
   const inline = matchMedia("(max-width:899px)").matches;
   const plan =
     t.summary && !pending && hasPlan(t) && !progressOpen
-      ? `<button id="summary" class="planLink">${icon("file-text")}${t.at >= 2 ? "查看最终方案" : "查看需求草稿"}${t.proposal_no && t.at >= 2 ? " · V" + t.proposal_no : ""}${icon("chevron-right")}</button>`
+      ? `<button id="summary" class="planLink">${icon("file-text")}${confirmed(t) ? "查看最终方案" : "查看需求草稿"}${t.proposal_no && confirmed(t) ? " · V" + t.proposal_no : ""}${icon("chevron-right")}</button>`
       : "";
   const controls = inline && hasPlan(t) && progressOpen ? taskControls(t) : "";
   return `<article class="card chat">${header}<div class="messages" role="log">${messages}${deciding ? "" : testReport(t)}${activeSpeaker(t)}
@@ -1526,6 +1539,7 @@ function render() {
       (t) => t.logs.at(-1)?.time > Number(cache["read-" + me.id] || 0),
     ),
   );
+  if (page !== 4) githubPanel.leave();
   const savedPanel =
     t && $(`#plan[data-requirement="${t.id}"] .scroll`)?.scrollTop;
   const panelVisible =
@@ -1534,7 +1548,9 @@ function render() {
     (page === 0 || page === 5 || feature
       ? ""
       : `<div class="heading"><h1>${esc(current.name)}</h1></div>`) +
-    (current.kind === "business"
+    (page === 4 && me.id === 1 && me.admin && location.hostname === "127.0.0.1"
+      ? githubPanel.view()
+      : current.kind === "business"
       ? businessPage(current, feature)
       : page === WAREHOUSE
         ? '<div id="warehouse">正在读取版本仓库…</div>'
@@ -1560,6 +1576,7 @@ function render() {
     document
       .querySelectorAll("[data-task]")
       .forEach((b) => (b.disabled = true));
+  if (page === 4) githubPanel.mount();
   if (page === COMPONENTS) loadComponents();
   if (page === 5) projects.restore();
   if (page === WAREHOUSE) loadWarehouse();
@@ -1834,7 +1851,7 @@ document.onclick = (e) => {
   if (b.id === "reviseProposal" && t?.status === "confirming") {
     modal(
       "修改需求 · V" + t.proposal_no,
-      `<p>说明需要调整的内容。团队会重新评审，再交给你确认。</p>
+      `<p>说明需要调整的内容。总指挥会重新选择开发模式，再交给你确认。</p>
       <textarea id="proposalChange" rows="5" maxlength="3500" aria-label="修改意见" placeholder="例如，库存不足时请保留所有输入，并标出缺少的数量。"></textarea>
       <div class="actions"><button class="outline" id="cancelChange">取消</button><button class="primary" id="submitChange" disabled>提交重新评审</button></div>`,
     );
@@ -1959,12 +1976,13 @@ document.onclick = (e) => {
   }
   if (b.id === "summary")
     modal(
-      (t.at >= 2 ? "最终方案" : "需求草稿") +
-        (t.proposal_no && t.at >= 2 ? " · V" + t.proposal_no : ""),
+      (confirmed(t) ? "最终方案" : "需求草稿") +
+        (t.proposal_no && confirmed(t) ? " · V" + t.proposal_no : ""),
       '<div class="reply">' + replyText(t.summary) + "</div>" + reviewBoard(t),
     );
   if (d.step != null) {
     let i = +d.step;
+    const prepCount = preparationCount(t);
     const n = i < prepCount ? i + 1 : i - prepCount + 1;
     modal(
       (i < prepCount ? "需求准备" : "开发") + "第 " + n + " 步 · " + t.steps[i],
@@ -1977,7 +1995,9 @@ document.onclick = (e) => {
         jobs[stepRole(t, i)] +
         "</p><p>" +
         esc(
-          i === 1
+          t.dev_mode === "quick"
+            ? i < 2 ? t.summary : t.error
+            : i === 1
             ? t?.summary
             : i === 0
               ? t?.chat.find((m) => m.user && !m.chat_only)?.text
@@ -2010,10 +2030,15 @@ window.activateApp = async function (detail) {
       foldedModule = null;
       render();
     }
-    if (detail.locate)
+    if (detail.locate) {
+      if (page === 4 && $("#ghReview")) {
+        githubPanel.leave();
+        render();
+      }
       $("#release-" + Number(detail.locate))?.scrollIntoView({
         block: "center",
       });
+    }
     if (page === 0 && (detail.task || detail.upgrade)) {
       const next = Number(detail.task || detail.upgrade);
       if (!tasks.some((t) => t.id === next)) return toast("任务已不可用");

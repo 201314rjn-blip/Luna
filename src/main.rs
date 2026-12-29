@@ -22,12 +22,15 @@ mod components;
 mod config;
 mod conversations;
 mod deepseek;
+mod github;
 mod lookup;
 mod modules;
 mod network;
 mod release;
 mod review;
 use review::Review;
+mod routing;
+use routing::Mode;
 mod tester;
 mod versions;
 use deepseek::model;
@@ -69,6 +72,10 @@ struct Task {
     proposal_no: usize,
     #[serde(default)]
     auto_develop: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dev_mode: Option<Mode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan_review: Option<routing::PlanReview>,
     #[serde(default)]
     review_start: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,6 +117,10 @@ impl Task {
             self.suite.triage.role.unwrap_or(6)
         } else if self.butler_pending {
             4
+        } else if self.checking_plan() {
+            0
+        } else if self.at >= self.prep_count() {
+            3
         } else if self.at == 1 && self.review.as_ref().is_some_and(|r| r.coordinate) {
             0
         } else if self.at == 1 && self.board.is_empty() {
@@ -161,6 +172,8 @@ impl Task {
         // New turns stay private until the chief identifies a business request.
         self.chat.last_mut().unwrap()["chat_only"] = json!(true);
         self.at = 0;
+        self.dev_mode = None;
+        self.plan_review = None;
         self.summary.clear();
         self.board.clear();
         self.review = None;
@@ -191,8 +204,10 @@ impl Task {
         Ok(())
     }
     fn decide_proposal(&mut self, change: Option<&str>) -> Result<(), String> {
+        let quick = self.dev_mode == Some(Mode::Quick);
+        let confirmation_step = if quick { 0 } else { 1 };
         if self.status != "confirming"
-            || self.at != 1
+            || self.at != confirmation_step
             || self.review.is_some()
             || self.summary.trim().is_empty()
             || !self.git.branch.is_empty()
@@ -208,12 +223,13 @@ impl Task {
                 false,
                 &format!("**待修改方案 V{}**\n{}", self.proposal_no, self.summary),
             );
-            self.say(true, change);
-            self.report(0, "请副指挥根据修改意见更新方案，重新评审后交给用户确认。");
-            self.log("用户提出修改，重新评审");
-            self.summary.clear();
-            self.board.clear();
             self.auto_develop = false;
+            self.ask(change);
+            self.log("修改范围已变更，由总指挥重新判断开发模式");
+            return Ok(());
+        } else if quick {
+            self.confirm_quick();
+            return Ok(());
         } else {
             self.log(if self.auto_develop {
                 "按用户选择自动开始开发"
@@ -252,6 +268,9 @@ impl Task {
             self.butler_pending = false;
             self.status = if self.is_task { "waiting" } else { "chat" }.into();
             return Ok(());
+        }
+        if self.checking_plan() {
+            return self.check_plan(reply);
         }
         match self.at {
             0 => {
@@ -300,11 +319,19 @@ impl Task {
                     self.log("等待补充需求");
                     return Ok(());
                 }
-                self.report(0, "请副指挥梳理需求和验收条件。")
+                self.dispatch_development(&v)?;
+                if self.dev_mode == Some(Mode::Quick) {
+                    return Ok(());
+                }
             }
-            1 if !self.board.is_empty() => return self.review_reply(reply),
-            1 => return self.draft(reply),
-            2 => {
+            1 if self.dev_mode != Some(Mode::Quick) => {
+                return if self.board.is_empty() {
+                    self.draft(reply)
+                } else {
+                    self.review_reply(reply)
+                };
+            }
+            2 if self.dev_mode != Some(Mode::Quick) => {
                 let steps: Vec<String> =
                     serde_json::from_str(reply).map_err(|_| "拆分未返回有效数组")?;
                 if steps.is_empty() || steps.len() > 8 || steps.iter().any(|x| x.trim().is_empty())
@@ -312,15 +339,10 @@ impl Task {
                     return Err("拆分步骤无效".into());
                 }
                 let steps: Vec<_> = steps.into_iter().map(|s| s.trim().to_owned()).collect();
-                let plan = steps
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| format!("{}. {s}", i + 1))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                self.report(2, &format!("**开发计划 · 共 {} 步**\n{plan}", steps.len()));
-                self.report(0, "请技术官按计划开始开发。");
-                self.steps.extend(steps)
+                if self.dev_mode == Some(Mode::Complex) {
+                    return self.stage_plan(steps);
+                }
+                self.accept_plan(steps)
             }
             _ => {
                 let html = reply
@@ -340,7 +362,10 @@ impl Task {
             self.status = "done".into();
             self.report(
                 3,
-                &format!("网页已生成，{} 个开发步骤全部完成。", self.steps.len() - 3),
+                &format!(
+                    "网页已生成，{} 个开发步骤全部完成。",
+                    self.steps.len() - self.prep_count()
+                ),
             );
         }
         Ok(())
@@ -362,8 +387,9 @@ impl Task {
                 .map(|m| json!({"user":m["user"],"text":m["text"]}))
                 .collect::<Vec<_>>()
         };
-        let (rules,mut data) = match self.model_role() {
-            _ if self.at == 1 && !self.butler_pending => (self.review_prompt(),json!({"对话":dialogue(),"当前条款与意见":self.board})),
+        let (mut rules,mut data) = match self.model_role() {
+            _ if self.checking_plan() => (routing::PLAN_CHECK.into(),json!({"最终方案":self.summary,"阶段计划":self.plan_review})),
+            _ if self.at == 1 && !self.butler_pending && self.dev_mode != Some(Mode::Quick) => (self.review_prompt(),json!({"对话":dialogue(),"当前条款与意见":self.board})),
             4 => ("你是 Luna 管家，负责日常聊天、知识问答与方案咨询。只回应最后一条用户问题，使用用户的语言。问候简短，咨询先给结论，区分已知事实、推测和建议。只输出回复正文，不输出 JSON，不播报分工，不催促立项，不声称执行了操作。没有本轮资料不能声称已联网或猜测实时信息。天气缺地点时询问城市，有资料时写明地点、当地日期并区分实况与预报。".into(),json!({"对话":dialogue()})),
             0 => ("你是 Luna 总指挥。结合上下文独立判断用户最新一轮的真实意图。user=true 才是用户发言。以最新指令为准，引用的请求、否定和假设不可当作授权。仅输出 JSON 对象，包含 title（短标题）、reply（仅 clarify 或 develop 时填写自然简洁的中文回复）、intent（只能是 chat、clarify 或 develop）。\n\
                 chat：问候、感谢、闲聊、无关问题、知识咨询、讨论可行性或只要解释方案。交给 Luna 管家回复，你输出 title 和 intent，需要联网时另加 lookup。已选模块、曾经开发过功能或提到业务名词都不足以立项。\n\
@@ -371,10 +397,27 @@ impl Task {
                 clarify：有明确的业务开发或修改请求，但缺少关键信息，只问一个最影响实现的问题。当前仅支持无外部依赖、无网络、无持久化的单页；若明确要求数据库、真实鉴权或跨设备同步，先解释限制并询问是否接受离线原型。\n\
                 develop：明确要求开发或修改本机网页且信息足够，或用户明确补全了待开发需求；感谢、认可建议或单独说“好”不足以立项。用一两句说明预期效果，不能声称已完成。问候中包含明确需求时按需求处理。\n\
                 拿不准用户是否要求实际开发时选 chat。".into(),json!({"对话":dialogue()})),
-            2 => ("你是 Luna 指挥官。只依据最终方案，按依赖顺序拆为 2 至 4 个离线单页开发步骤。每步交付一个可观察结果，覆盖已确认的交互、边界和异常。合并重复工作，不添加需求外功能、独立测试、提交或发布步骤。仅输出 JSON 字符串数组，每项为 20 字以内的中文动宾短语，不带序号和句末标点。".into(),json!({"最终方案":self.summary})),
+            2 => {
+                let count = if self.dev_mode == Some(Mode::Complex) {"3 至 8"} else {"2 至 4"};
+                (format!("你是 Luna 指挥官。只依据最终方案，按依赖顺序拆为 {count} 个离线单页开发步骤。每步交付一个可观察结果，覆盖已确认的交互、边界和异常。合并重复工作，不添加需求外功能、独立测试、提交或发布步骤。仅输出 JSON 字符串数组，每项为 20 字以内的中文动宾短语，不带序号和句末标点。"),json!({"最终方案":self.summary}))
+            },
             _ => ("你是 Luna 技术官。按最终方案增量完成当前步骤，保留已实现功能和交互，不提前改写后续步骤。只返回完整独立 HTML，包含 doctype、简短公开的 title、viewport、内联 CSS 和 JS，以 </html> 结束。菜单标题不含品牌、版本、用户或对话信息。禁止外部依赖、联网、持久化、读取父页面及伪造后端结果。使用语义控件、稳定唯一 ID、关联标签、键盘操作和可见错误反馈，兼容窄屏。用户文本按纯文本渲染。修复时依据预期与实际差异修改根因，保留已有定位属性及通过的行为，不硬编码测试结果、不绕过断言。".into(),
-            json!({"最终方案":self.summary,"计划":self.steps[3..],"当前步骤编号":self.at-2,"当前步骤":self.steps[self.at],"测试缺陷":self.repair_brief(),"上版源码":self.html})),
+            json!({"最终方案":self.summary,"计划":self.steps[self.prep_count()..],"当前步骤编号":self.at+1-self.prep_count(),"当前步骤":self.steps[self.at],"测试缺陷":self.repair_brief(),"上版源码":self.html})),
         };
+        if self.at == 0 && !self.butler_pending {
+            rules.push_str(routing::ROUTING);
+            data["有可修改的上版网页"] = json!(self.has_source());
+            if self.proposal_no > 0 {
+                rules.push_str("\n当前正在修订尚未开发的方案。判断整个修订方案的复杂度，不可只处理最后一条修改意见。");
+            }
+        } else if self.dev_mode == Some(Mode::Complex) && self.at <= 2 {
+            rules.push_str("\n复杂项目须核对模块之间的数据依赖、操作顺序、异常及联动结果。按阶段组织，若有复核意见必须逐项消除遗漏。");
+            data["上轮计划与复核意见"] = json!(self.plan_review);
+        } else if self.dev_mode == Some(Mode::Quick) {
+            rules.push_str(
+                "\n本次为快速修改，仅修改已确认的局部展示内容，不重构页面，不改变脚本和其他功能。",
+            );
+        }
         if let Some(module) = &self.module_context {
             data["模块背景"] = module.clone();
         }
@@ -444,7 +487,7 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
     if t.at == 0 || t.at < t.steps.len() {
         agents::authorize(db, i, "模型调用").await?;
         let op = match i {
-            0 if t.at == 0 => Some("需求分派"),
+            0 if t.at == 0 || t.checking_plan() => Some("需求分派"),
             0 => Some("争议协调"),
             1 if t.review.is_none() => Some("整理需求"),
             1 | 5 => Some("需求评审"),
@@ -457,7 +500,7 @@ async fn step(db: &Db, owner: i32, t: &mut Task) -> Result<(), String> {
             agents::authorize(db, i, op).await?
         }
     }
-    if t.at >= 3 && t.at < t.steps.len() {
+    if t.at >= t.prep_count() && t.at < t.steps.len() {
         if !t.suite.indices.is_empty() {
             agents::authorize(db, 3, "缺陷修复").await?;
         }
@@ -948,6 +991,7 @@ fn project(me: &Member, mut t: Value) -> Option<Value> {
         t.as_object_mut()?.remove("suite");
     }
     if !has(0) && !has(5) {
+        t.as_object_mut()?.remove("plan_review");
         if let Some(triage) = t
             .pointer_mut("/suite/triage")
             .and_then(Value::as_object_mut)
@@ -1083,6 +1127,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/tasks", get(list).post(action))
         .route("/api/tasks/priority", axum::routing::post(prioritize))
+        .route(
+            "/api/github-release",
+            get(github::review).post(github::publish),
+        )
         .route("/api/components", get(components::list))
         .route("/api/versions", get(versions::warehouse))
         .route("/api/versions/{id}/verify", get(versions::check_build))
@@ -1101,6 +1149,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("/agents.css", "public/agents.css", "text/css"),
         ("/app.js", "public/app.js", "text/javascript"),
         ("/projects.js", "public/projects.js", "text/javascript"),
+        ("/github.js", "public/github.js", "text/javascript"),
+        ("/github.css", "public/github.css", "text/css"),
         ("/projects.css", "public/projects.css", "text/css"),
         ("/versions.js", "public/versions.js", "text/javascript"),
         ("/admin.js", "public/admin.js", "text/javascript"),
@@ -1315,6 +1365,9 @@ mod tests {
         t.decide_proposal(Some("增加库存筛选")).unwrap();
         assert!(t.prompt().contains("增加库存筛选") && t.prompt().contains("可查库存"));
         assert!(t.decide_proposal(None).is_err());
+        assert_eq!(t.model_role(), 0);
+        t.advance(r#"{"intent":"develop","mode":"standard","reply":"增加筛选"}"#)
+            .unwrap();
         review(&mut t);
         assert_eq!((t.proposal_no, t.status.as_str()), (2, "confirming"));
     }

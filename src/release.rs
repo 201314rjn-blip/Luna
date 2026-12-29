@@ -389,7 +389,7 @@ pub async fn publish(db: &Db, me: &super::access::Member, t: &mut Task) -> Api<(
     let module = super::modules::business_context(db, me, module_id).await?;
     let html = t.html.trim().to_ascii_lowercase();
     if t.at != t.steps.len()
-        || t.steps.len() < 4
+        || t.steps.len() <= t.prep_count()
         || !t.error.is_empty()
         || !html.contains("<html")
         || !html.ends_with("</html>")
@@ -437,7 +437,8 @@ pub async fn apply(db: &Db, owner: i32, t: &mut Task, op: Op) -> Api<()> {
         Repo(PathBuf::from(root).join(format!("user-{owner}/conversation-{conversation}.git")));
     let mut v = t.git.clone();
     let first = v.branch.is_empty();
-    let resume = t.at > 3 || t.feature.is_some();
+    let resume =
+        t.at > t.prep_count() || t.feature.is_some() || t.dev_mode == Some(super::Mode::Quick);
     let html = t.html.clone();
     let message = format!(
         "任务 #{id} · {}",

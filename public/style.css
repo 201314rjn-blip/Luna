@@ -3644,6 +3644,7 @@ body.inApp .liveFeature iframe {
   font-variant-numeric: tabular-nums;
 }
 .deliveryId span:first-child { flex: none; }
+.deliveryId span:nth-child(2):not(:last-child) { flex: none; }
 .deliveryId span + span {
   border-left: 1px solid #deddeb;
   padding-left: 10px;

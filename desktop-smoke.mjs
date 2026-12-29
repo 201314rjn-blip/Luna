@@ -21,7 +21,7 @@ async function drag(handle, dx, dy) {
 }
 async function exerciseWindows() {
   await p.click('#dock [data-open="5"]');
-  await active().locator(".records").waitFor();
+  await active().locator(".prTabs").waitFor();
   assert.equal(await p.locator(".appWindow:visible").count(), 2);
   const second = win(5);
   const original = await second.boundingBox();
@@ -113,6 +113,79 @@ async function logout() {
   await p.click("#logout");
   await p.waitForURL("**/login");
 }
+async function exerciseModes() {
+  const mode = (id) => p.locator('#modes button[data-mode="' + id + '"]');
+  const tool = (id) => p.locator('#groups [data-tool="' + id + '"]');
+  assert.equal(await mode("pro").getAttribute("aria-pressed"), "true");
+  const sample = {
+    title: "确认 <测试>",
+    rev: 1,
+    is_task: true,
+    at: 0,
+    steps: ["整理需求"],
+    logs: [],
+    chat: [{ user: true, time: Date.now(), text: "待补充的需求" }],
+  };
+  const done = { ...sample, status: "done", build: { sha256: "abc" } };
+  let rows = [
+    { ...sample, id: 801, status: "waiting" },
+    { ...sample, id: 802, status: "confirming", summary: "方案" },
+    { ...sample, id: 803, status: "waiting", is_task: false },
+    { ...done, id: 804 },
+    { ...done, id: 805, git: { rejected: true } },
+    { ...done, id: 806, live_pin: 806 },
+  ];
+  await p.route("**/api/tasks", (route) => route.fulfill({ json: rows }));
+  await mode("simple").click();
+  assert.equal(await app(3).count(), 0);
+  assert.equal(await p.locator('#dock [data-open="4"]').count(), 0);
+  await p.click("#search");
+  await p.fill("#panel input", "系统管理");
+  assert.equal(await p.locator("#hits button").count(), 0);
+  await p.fill("#panel input", "应用预览");
+  await p.press("#panel input", "Enter");
+  await p.waitForSelector('#body a[href="/beta/804"]');
+  assert.equal(await p.locator("#body a").count(), 3);
+  await p.click("#dismiss");
+  await tool("apps").click();
+  assert.ok((await p.innerText("#body")).length);
+  await p.click("#dismiss");
+  assert.equal(await tool("pending").locator("sup").innerText(), "3");
+  await tool("pending").click();
+  assert.equal(await p.locator("#body .workRow").count(), 3);
+  assert.ok((await p.innerText("#body")).includes("确认 <测试>"));
+  await p.click('#body [data-task="801"]');
+  await active().locator(".messages .mine").waitFor();
+  await active().locator(".composer textarea").fill("切换模式时保留草稿");
+  await mode("pro").click();
+  await app(0).click();
+  assert.equal(
+    await active().locator(".composer textarea").inputValue(),
+    "切换模式时保留草稿",
+  );
+  await mode("simple").click();
+  await tool("pending").click();
+  await p.click('#body [data-locate="804"]');
+  await active().locator("#release-804").waitFor();
+  await p.click("#home");
+  for (const width of [320, 390, 768, 1280]) {
+    await p.setViewportSize({ width, height: 800 });
+    assert.ok(
+      await p.evaluate(
+        () => document.querySelector("header").scrollWidth <= innerWidth,
+      ),
+    );
+  }
+  await tool("pending").click();
+  rows = [];
+  await p.waitForSelector("#body p");
+  assert.match(await p.innerText("#body"), /没有需要你确认/);
+  await p.unroute("**/api/tasks");
+  await p.reload();
+  await tool("pending").waitFor();
+  assert.equal(await mode("simple").getAttribute("aria-pressed"), "true");
+  await mode("pro").click();
+}
 try {
   await login();
   assert.equal(
@@ -133,6 +206,7 @@ try {
     ).sort(),
     allowed.map((m) => m.id).sort(),
   );
+  await exerciseModes();
   await app(0).dragTo(app(1));
   assert.equal(await first(), "1");
   await p.click("#themes");
@@ -169,7 +243,7 @@ try {
   for (const [id, sel] of [
     [2, ".records"],
     [4, ".records"],
-    [5, ".records"],
+    [5, ".prTabs"],
     [6, ".records"],
     [-2, ".componentTile"],
     [-3, "#warehouse"],
@@ -269,9 +343,15 @@ try {
   assert.equal(result, 204);
   await logout();
   await login(username, password);
+  await p.click('#modes [data-mode="simple"]');
+  await logout();
+  await login(username, password);
+  await p.waitForSelector('#modes [data-mode="simple"][aria-pressed="true"]');
+  await p.click('#modes [data-mode="pro"]');
   await app(1).click();
   assert.notDeepEqual(await win(1).boundingBox(), saved);
   await drag(win(1).locator(".titlebar"), 55, 25);
+  await p.click('#modes [data-mode="simple"]');
   await logout();
   await login();
   await app(1).click();
